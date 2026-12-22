@@ -10,6 +10,8 @@
   --c0: #e25b4a;
   --c1: #3cb48a;
   --c2: #5b7cff;
+  --cell: 28px;
+  --gap: 2px;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -32,10 +34,10 @@ body {
   width: min(100vw, 430px);
   min-height: 100dvh;
   height: 100dvh;
-  padding: calc(4px + env(safe-area-inset-top)) 8px calc(4px + env(safe-area-inset-bottom));
+  padding: calc(3px + env(safe-area-inset-top)) 8px calc(3px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   overflow: hidden;
 }
 
@@ -47,7 +49,7 @@ body {
 }
 
 .brand {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: 0.04em;
 }
@@ -81,7 +83,7 @@ body {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 4px;
+  padding: 3px;
   flex: 1 1 0;
   min-height: 0;
   display: flex;
@@ -125,7 +127,7 @@ body {
 
 .board {
   position: relative;
-  width: min(100%, 392px);
+  width: 100%;
   flex: 1;
   min-height: 0;
   height: 100%;
@@ -133,11 +135,15 @@ body {
 
 .cells, .pieces {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  grid-template-rows: repeat(10, 1fr);
-  gap: 2px;
+  grid-template-columns: repeat(8, var(--cell));
+  grid-template-rows: repeat(10, var(--cell));
+  gap: var(--gap);
+  width: calc(8 * var(--cell) + 7 * var(--gap));
+  height: calc(10 * var(--cell) + 9 * var(--gap));
 }
 
 .pieces {
@@ -146,10 +152,10 @@ body {
 
 .timers {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 2px;
-  width: min(100%, 392px);
-  height: 14px;
+  grid-template-columns: repeat(8, var(--cell));
+  gap: var(--gap);
+  width: calc(8 * var(--cell) + 7 * var(--gap));
+  height: 12px;
 }
 
 .timer {
@@ -196,13 +202,30 @@ body {
   border-radius: 4px;
   background: var(--unit);
   color: #12141c;
-  font-size: 9px;
+  font-size: calc(var(--cell) * 0.28);
   font-weight: 700;
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  padding-bottom: 1px;
+  gap: 1px;
+  padding: 0;
   line-height: 1;
+}
+
+.stat-dmg,
+.stat-hp {
+  display: block;
+}
+
+.stat-dmg {
+  opacity: 0.78;
+  font-size: 0.86em;
+}
+
+.piece.fused {
+  box-shadow: inset 0 0 0 2px rgba(18, 20, 28, 0.4);
+  font-size: calc(var(--cell) * 0.34);
 }
 
 .piece.c0 { --unit: var(--c0); }
@@ -212,7 +235,7 @@ body {
 .piece.elite,
 .piece.champ {
   box-shadow: inset 0 0 0 2px rgba(18, 20, 28, 0.35);
-  font-size: 11px;
+  font-size: calc(var(--cell) * 0.32);
 }
 
 .piece.charged {
@@ -223,6 +246,7 @@ body {
   background: #d9d3c5;
   color: #1a1408;
   align-items: center;
+  justify-content: center;
 }
 
 .player-side .piece.march {
@@ -240,7 +264,7 @@ body {
 }
 
 .beat-lane {
-  min-height: 28px;
+  min-height: 24px;
   flex: 0 0 auto;
   position: relative;
   display: flex;
@@ -289,7 +313,7 @@ body {
   flex: 1;
   border: 0;
   border-radius: 10px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   font-size: 14px;
   font-weight: 700;
 }
@@ -310,8 +334,8 @@ body {
 }
 
 .hint {
-  line-height: 1.25;
-  min-height: 28px;
+  line-height: 1.2;
+  min-height: 26px;
   font-size: 11px;
 }
 

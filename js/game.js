@@ -633,26 +633,62 @@
     return unit.r + unitSize(unit).h - 1;
   }
 
-  function isTailUnit(sideName, side, unit) {
-    if (!unit || lockedUnit(side, unit)) {
-      return false;
-    }
+  /* Хвост колонны — крайняя от фронта фигура, даже если поле заполнено не целиком. */
+  function tailCell(side, sideName, col) {
+    var r;
+    var unit;
     if (sideName === "player") {
-      return unitBackRow(unit) === ROWS - 1;
+      for (r = ROWS - 1; r >= 0; r--) {
+        unit = side.grid[r][col];
+        if (unit) {
+          return { r: unit.r, c: unit.c, unit: unit };
+        }
+      }
+    } else {
+      for (r = 0; r < ROWS; r++) {
+        unit = side.grid[r][col];
+        if (unit) {
+          return { r: unit.r, c: unit.c, unit: unit };
+        }
+      }
     }
-    return unit.r === 0;
+    return null;
   }
 
-  function isMiddleCell(sideName, r) {
-    return r !== backRow(sideName);
+  function isTailUnit(sideName, side, unit) {
+    var tail;
+    if (!unit || unit.kind !== "core" || lockedUnit(side, unit)) {
+      return false;
+    }
+    tail = tailCell(side, sideName, unit.c);
+    return Boolean(tail && tail.unit === unit);
+  }
+
+  function isMiddleUnit(sideName, side, unit) {
+    return Boolean(unit && !isTailUnit(sideName, side, unit));
+  }
+
+  function shuffle(list) {
+    var i;
+    var j;
+    var tmp;
+    for (i = list.length - 1; i > 0; i--) {
+      j = Math.floor(Math.random() * (i + 1));
+      tmp = list[i];
+      list[i] = list[j];
+      list[j] = tmp;
+    }
+    return list;
   }
 
   function makeSide(sideName) {
     var side = { grid: emptyGrid(), units: [], walls: [], charges: [], hp: MAX_HP };
     var r;
     var c;
+    var i;
     var unit;
-    var guard = 0;
+    var free = [];
+    var count;
     var champ = makeUnit("champ", randColor());
     var eliteA = makeUnit("elite", randColor());
     var eliteB = makeUnit("elite", randColor());
@@ -667,26 +703,25 @@
     for (r = 0; r < ROWS; r++) {
       for (c = 0; c < COLS; c++) {
         if (!side.grid[r][c]) {
-          unit = makeUnit("core", randColor());
-          unit.r = r;
-          unit.c = c;
-          side.units.push(unit);
-          writeUnit(side, unit);
+          free.push({ r: r, c: c });
         }
       }
     }
-    while ((findCharges(side, sideName).length || horizontalRuns(side).length) && guard < 60) {
-      side.units.forEach(function (item) {
-        if (item.kind === "core") {
-          item.color = randColor();
-          item.dmg = statsOf("core", item.color).dmg;
-          item.hp = statsOf("core", item.color).hp;
-          item.maxHp = item.hp;
-        }
-      });
-      guard += 1;
+    shuffle(free);
+    /* На старте заполняется случайная часть клеток, пустые клетки остаются. */
+    count = 24 + Math.floor(Math.random() * 25);
+    if (count > free.length - 10) {
+      count = free.length - 10;
     }
-    rebuildGrid(side);
+    for (i = 0; i < count; i++) {
+      unit = makeUnit("core", randColor());
+      unit.r = free[i].r;
+      unit.c = free[i].c;
+      side.units.push(unit);
+      writeUnit(side, unit);
+    }
+    /* Совпавшая комбинация сразу собирается: стена падает во фронт, строй заряжается. */
+    resolveBoard(side, sideName, false);
     return side;
   }
 
@@ -731,6 +766,48 @@
     return lockedUnit(side, unit);
   }
 
+  function fusedChargeOf(side, unit) {
+    var i;
+    var charge;
+    for (i = 0; i < side.charges.length; i++) {
+      charge = side.charges[i];
+      if (charge.fused && charge.unitIds.indexOf(unit.id) !== -1) {
+        return charge;
+      }
+    }
+    return null;
+  }
+
+  function statsHtml(dmg, hp) {
+    return '<span class="stat-dmg">' + dmg + '</span><span class="stat-hp">' + hp + "</span>";
+  }
+
+  function fitSquareCells() {
+    var boards = [enemyBoardEl, playerBoardEl];
+    var gap = 2;
+    var cell = 64;
+    var i;
+    var width;
+    var height;
+    var fit;
+    for (i = 0; i < boards.length; i++) {
+      width = boards[i].clientWidth;
+      height = boards[i].clientHeight;
+      if (width < 40 || height < 40) {
+        continue;
+      }
+      fit = Math.floor(Math.min((width - 7 * gap) / 8, (height - 9 * gap) / 10));
+      if (fit < cell) {
+        cell = fit;
+      }
+    }
+    if (cell < 18) {
+      cell = 18;
+    }
+    document.documentElement.style.setProperty("--cell", cell + "px");
+    document.documentElement.style.setProperty("--gap", gap + "px");
+  }
+
   function renderBoard(el, side, sideName, interactive) {
     var cells = "";
     var pieces = "";
@@ -740,6 +817,12 @@
     var wall;
     var classes;
     var size;
+    var charge;
+    var drawn = {};
+    var minR;
+    var maxR;
+    var minC;
+    var maxC;
     for (r = 0; r < ROWS; r++) {
       for (c = 0; c < COLS; c++) {
         unit = side.grid[r][c];
@@ -771,6 +854,42 @@
     }
     for (r = 0; r < side.units.length; r++) {
       unit = side.units[r];
+      charge = fusedChargeOf(side, unit);
+      if (charge) {
+        if (drawn[charge.key]) {
+          continue;
+        }
+        drawn[charge.key] = true;
+        minR = Math.min.apply(null, charge.rows);
+        maxR = Math.max.apply(null, charge.rows);
+        minC = Math.min.apply(null, charge.cols);
+        maxC = Math.max.apply(null, charge.cols);
+        pieces +=
+          '<div class="piece c' +
+          charge.color +
+          " " +
+          charge.kind +
+          ' fused charged" data-id="' +
+          charge.unitIds[0] +
+          '" data-key="' +
+          charge.key +
+          '" title="урон ' +
+          charge.dmg +
+          ", HP " +
+          charge.hp +
+          '" style="grid-row:' +
+          (minR + 1) +
+          " / span " +
+          (maxR - minR + 1) +
+          ";grid-column:" +
+          (minC + 1) +
+          " / span " +
+          (maxC - minC + 1) +
+          '">' +
+          statsHtml(charge.dmg, charge.hp) +
+          "</div>";
+        continue;
+      }
       size = unitSize(unit);
       pieces +=
         '<div class="piece c' +
@@ -780,6 +899,10 @@
         (chargedUnit(side, unit) ? " charged" : "") +
         '" data-id="' +
         unit.id +
+        '" title="урон ' +
+        unit.dmg +
+        ", HP " +
+        unit.hp +
         '" style="grid-row:' +
         (unit.r + 1) +
         " / span " +
@@ -789,7 +912,7 @@
         " / span " +
         size.w +
         '">' +
-        unit.hp +
+        statsHtml(unit.dmg, unit.hp) +
         "</div>";
     }
     for (r = 0; r < side.walls.length; r++) {
@@ -797,6 +920,8 @@
       pieces +=
         '<div class="piece wall" data-wall="' +
         r +
+        '" title="HP ' +
+        wall.hp +
         '" style="grid-row:' +
         (wall.row + 1) +
         ";grid-column:" +
@@ -819,7 +944,7 @@
     if (!unit || lockedUnit(state.player, unit)) {
       return false;
     }
-    return isMiddleCell("player", selected.r);
+    return isMiddleUnit("player", state.player, unit);
   }
 
   function renderActions() {
@@ -835,6 +960,7 @@
   }
 
   function render() {
+    fitSquareCells();
     renderBoard(enemyBoardEl, state.enemy, "enemy", false);
     renderBoard(playerBoardEl, state.player, "player", state.turn === "player" && !busy);
     renderTimers(enemyTimersEl, state.enemy);
@@ -847,6 +973,11 @@
   function markMarch(boardEl, charge) {
     var i;
     var node;
+    node = boardEl.querySelector('.piece.fused[data-key="' + charge.key + '"]');
+    if (node) {
+      node.classList.add("march");
+      return;
+    }
     for (i = 0; i < charge.unitIds.length; i++) {
       node = boardEl.querySelector('.piece[data-id="' + charge.unitIds[i] + '"]');
       if (node) {
@@ -1046,20 +1177,36 @@
   }
 
   function swapCoreTails(side, sideName, colA, colB) {
-    var row = backRow(sideName);
-    var a = side.grid[row][colA];
-    var b = side.grid[row][colB];
+    var a = tailCell(side, sideName, colA);
+    var b = tailCell(side, sideName, colB);
+    var ar;
     var ac;
-    if (!a || !b || a.kind !== "core" || b.kind !== "core" || a.r !== row || b.r !== row) {
+    var br;
+    var bc;
+    if (!a || !b || !isTailUnit(sideName, side, a.unit) || !isTailUnit(sideName, side, b.unit)) {
       return false;
     }
-    ac = a.c;
-    clearUnit(side, a);
-    clearUnit(side, b);
-    a.c = b.c;
-    b.c = ac;
-    writeUnit(side, a);
-    writeUnit(side, b);
+    ar = a.unit.r;
+    ac = a.unit.c;
+    br = b.unit.r;
+    bc = b.unit.c;
+    clearUnit(side, a.unit);
+    clearUnit(side, b.unit);
+    a.unit.r = br;
+    a.unit.c = bc;
+    b.unit.r = ar;
+    b.unit.c = ac;
+    if (!canPlace(side, a.unit, a.unit.r, a.unit.c, a.unit.id) || !canPlace(side, b.unit, b.unit.r, b.unit.c, b.unit.id)) {
+      a.unit.r = ar;
+      a.unit.c = ac;
+      b.unit.r = br;
+      b.unit.c = bc;
+      writeUnit(side, a.unit);
+      writeUnit(side, b.unit);
+      return false;
+    }
+    writeUnit(side, a.unit);
+    writeUnit(side, b.unit);
     return true;
   }
 
@@ -1078,8 +1225,8 @@
   }
 
   function tryMoveTail(col) {
-    var row = backRow("player");
-    var dest = state.player.grid[row][col];
+    var destTail = tailCell(state.player, "player", col);
+    var dest = destTail ? destTail.unit : null;
     var src = state.player.grid[selected.r][selected.c];
     if (!src || !dest || src.kind !== "core" || dest.kind !== "core") {
       hintEl.textContent = "Хвост крупной модели двигается, только если сзади есть место.";
@@ -1089,7 +1236,10 @@
       hintEl.textContent = "Переставлять можно только хвост колонны.";
       return false;
     }
-    swapCoreTails(state.player, "player", selected.c, col);
+    if (!swapCoreTails(state.player, "player", selected.c, col)) {
+      hintEl.textContent = "Эти хвосты сейчас нельзя поменять.";
+      return false;
+    }
     selected = null;
     state.stepsLeft -= 1;
     afterPlayerAction();
@@ -1103,7 +1253,7 @@
       return false;
     }
     unit = state.player.grid[r][c];
-    if (!isMiddleCell("player", r)) {
+    if (!isMiddleUnit("player", state.player, unit)) {
       hintEl.textContent = "Удалять можно среднюю фигуру, не хвост колонны.";
       selected = null;
       render();
@@ -1141,7 +1291,7 @@
     for (i = 0; i < STEPS_PER_TURN; i++) {
       cols = [];
       for (c = 0; c < COLS; c++) {
-        if (state.enemy.grid[0][c] && state.enemy.grid[0][c].kind === "core" && isTailUnit("enemy", state.enemy, state.enemy.grid[0][c])) {
+        if (tailCell(state.enemy, "enemy", c) && isTailUnit("enemy", state.enemy, tailCell(state.enemy, "enemy", c).unit)) {
           cols.push(c);
         }
       }
@@ -1212,7 +1362,7 @@
       hintEl.textContent = "Шаги кончились. Подтвердите конец хода.";
       return;
     }
-    if (selected && selected.mode === "move" && unit && isTailUnit("player", state.player, unit) && unit.kind === "core" && pos.r === backRow("player")) {
+    if (selected && selected.mode === "move" && unit && isTailUnit("player", state.player, unit)) {
       if (selected.c === pos.c) {
         selected = null;
         render();
@@ -1221,13 +1371,13 @@
       tryMoveTail(pos.c);
       return;
     }
-    if (unit && isTailUnit("player", state.player, unit) && pos.r === backRow("player")) {
+    if (unit && isTailUnit("player", state.player, unit)) {
       selected = { r: pos.r, c: pos.c, mode: "move" };
       hintEl.textContent = "Хвост выбран. Нажмите хвост другой колонны.";
       render();
       return;
     }
-    if (unit && isMiddleCell("player", pos.r)) {
+    if (unit && isMiddleUnit("player", state.player, unit)) {
       selected = { r: pos.r, c: pos.c, mode: "delete" };
       hintEl.textContent = "Средняя фигура выбрана. Удалите кнопкой, удержанием или правой кнопкой.";
       render();
@@ -1298,6 +1448,13 @@
     busy = false;
     overlayEl.classList.add("hidden");
     setBanner("Соберите колонну из трёх", "");
+    if (state.player.charges.some(function (charge) { return charge.fused; })) {
+      setBanner("Строи слились: сила ×1.5", "");
+    } else if (state.player.charges.length) {
+      setBanner("Строй заряжен: число — ходы до удара", "");
+    } else if (state.player.walls.length) {
+      setBanner("Стена стоит во фронте", "");
+    }
     hintEl.textContent = HINT_PLAYER;
     render();
   }
@@ -1334,6 +1491,8 @@
       busy = false;
       selected = null;
       overlayEl.classList.add("hidden");
+      setBanner("Соберите колонну из трёх", "");
+      hintEl.textContent = HINT_PLAYER;
       render();
     },
     stats: function () {
@@ -1355,5 +1514,10 @@
     confirmEndTurn();
   });
   restartBtn.addEventListener("click", startBattle);
+  window.addEventListener("resize", function () {
+    if (state) {
+      render();
+    }
+  });
   startBattle();
 })();
