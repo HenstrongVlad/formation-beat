@@ -137,8 +137,6 @@
   var deleteBtn = document.getElementById("delete-btn");
   var reinforceBtn = document.getElementById("reinforce-btn");
   var endTurnBtn = document.getElementById("end-turn-btn");
-  var spellBar = document.getElementById("spell-bar");
-  var artifactBar = document.getElementById("artifact-bar");
   var rosterEl = document.getElementById("roster");
 
   var state = null;
@@ -802,41 +800,58 @@
     var unit;
     var r;
     var c;
-    var free = [];
+    var spots = [];
     var i;
-    var count;
-    /* Чемпионы и элита занимают тыл, базовые отряды стоят на остальных клетках. Две клетки тыла свободны для хода. */
-    c = 0;
-    for (i = 0; i < faction.champs.length; i++) {
-      unit = makeUnit(side, "champ", i);
-      unit.r = 2;
-      unit.c = c;
+    var guard;
+    /* Крупные отряды и базовые встают на случайные свободные клетки. Две клетки остаются пустыми для хода. */
+    function placeRandom(kind, color) {
+      var options = [];
+      var pick;
+      var rr;
+      var cc;
+      unit = makeUnit(side, kind, color);
+      for (rr = 0; rr < ROWS; rr++) {
+        for (cc = 0; cc < COLS; cc++) {
+          if (canPlace(side, unit, rr, cc)) {
+            options.push({ r: rr, c: cc });
+          }
+        }
+      }
+      if (!options.length) {
+        return false;
+      }
+      pick = options[Math.floor(Math.random() * options.length)];
+      unit.r = pick.r;
+      unit.c = pick.c;
       side.units.push(unit);
       writeUnit(side, unit);
-      c += 2;
+      return true;
+    }
+    for (i = 0; i < faction.champs.length; i++) {
+      placeRandom("champ", i);
     }
     for (i = 0; i < faction.elites.length; i++) {
-      unit = makeUnit(side, "elite", i);
-      unit.r = 2;
-      unit.c = c;
-      side.units.push(unit);
-      writeUnit(side, unit);
-      c += 1;
+      placeRandom("elite", i);
     }
     for (r = 0; r < ROWS; r++) {
       for (c = 0; c < COLS; c++) {
-        if (side.grid[r][c]) {
-          continue;
+        if (!side.grid[r][c]) {
+          spots.push({ r: r, c: c });
         }
-        if (r === backRow(sideName) && c >= COLS - 2) {
-          continue;
-        }
-        unit = makeUnit(side, "core", (r + c) % faction.cores.length);
-        unit.r = r;
-        unit.c = c;
-        side.units.push(unit);
-        writeUnit(side, unit);
       }
+    }
+    for (i = spots.length - 1; i > 0; i--) {
+      guard = Math.floor(Math.random() * (i + 1));
+      r = spots[i];
+      spots[i] = spots[guard];
+      spots[guard] = r;
+    }
+    for (i = 0; i < spots.length - 2; i++) {
+      unit = makeUnit(side, "core", Math.floor(Math.random() * faction.cores.length));
+      unit.r = spots[i].r;
+      unit.c = spots[i].c;
+      side.units.push(unit);
+      writeUnit(side, unit);
     }
     resolveBoard(side, sideName);
     return side;
@@ -956,68 +971,6 @@
     el.innerHTML = '<div class="cells">' + cells + '</div><div class="pieces">' + pieces + "</div>";
   }
 
-  function renderSpellButtons(playerTurn) {
-    var buttons = spellBar.querySelectorAll("button");
-    var arts = artifactBar.querySelectorAll("button");
-    var i;
-    var name;
-    for (i = 0; i < buttons.length; i++) {
-      buttons[i].disabled = !playerTurn;
-    }
-    for (i = 0; i < arts.length; i++) {
-      name = arts[i].getAttribute("data-artifact");
-      arts[i].disabled = !playerTurn;
-      arts[i].classList.toggle("on", !!(state && state.player && state.player[name]));
-    }
-  }
-
-  function castSpell(name) {
-    if (!state || state.turn !== "player" || busy || battleOver()) {
-      return;
-    }
-    if (name === "holy") {
-      state.player.holy = true;
-      syncCharges(state.player, "player");
-      setBanner("Holy Charge: сила заряжающихся строев +30%", "combo");
-    } else if (name === "shield") {
-      state.player.shield = true;
-      setBanner("Edric's Shield стоит", "");
-    } else if (name === "portal") {
-      state.player.portal = true;
-      setBanner("Demon Portal отражает атаки", "");
-    } else if (name === "brimstone") {
-      state.enemy.walls = state.enemy.walls.concat(state.player.walls.map(function (wall) {
-        return { row: frontRow("enemy"), col: wall.col, color: wall.color, hp: wall.hp, maxHp: wall.maxHp, fire: true };
-      }));
-      state.player.walls = [];
-      setBanner("Fiery Brimstone: стены ушли огнём. Урон огня в отчёте не назван", "");
-    } else if (name === "palm") {
-      setBanner("Palm Blast бьёт двумя ударами. Сила удара в отчёте не названа", "");
-    } else if (name === "arrows") {
-      setBanner("Arrow Storm бьёт поле врага. Сила в отчёте не названа", "");
-    }
-    render();
-  }
-
-  function toggleArtifact(name) {
-    if (!state || state.turn !== "player" || busy || battleOver()) {
-      return;
-    }
-    state.player[name] = !state.player[name];
-    if (name === "horn") {
-      setBanner(state.player.horn ? "Burning Horn: сила атаки +25%" : "Burning Horn снят", "");
-    } else if (name === "crown") {
-      setBanner("King's Crown: подкрепление без хода", "");
-    } else if (name === "tail") {
-      setBanner("Pit Master's Tail снижает заряд Pit Fiend. Величина в отчёте не названа", "");
-    } else if (name === "armor") {
-      setBanner("Volcano Armor жжёт прошедших через строи. Урон в отчёте не назван", "");
-    } else if (name === "flail") {
-      setBanner("Crippling Flail снижает стартовую силу врага. Величина в отчёте не названа", "");
-    }
-    render();
-  }
-
   function canDeleteSelected() {
     if (!selected || !state || state.turn !== "player" || busy || battleOver()) {
       return false;
@@ -1032,8 +985,7 @@
     var playerTurn = state && state.turn === "player" && !busy && !battleOver();
     endTurnBtn.disabled = !playerTurn;
     chestLeftEl.textContent = String(reserveSize(state.player));
-    reinforceBtn.disabled = !playerTurn || reserveSize(state.player) <= 0 || (state.stepsLeft <= 0 && !state.player.crown);
-    renderSpellButtons(playerTurn);
+    reinforceBtn.disabled = !playerTurn || reserveSize(state.player) <= 0 || state.stepsLeft <= 0;
     if (canDeleteSelected()) {
       deleteBtn.hidden = false;
       deleteBtn.disabled = state.stepsLeft <= 0;
@@ -1531,6 +1483,14 @@
     var i;
     var left = [];
     rebuildGrid(side);
+    for (i = side.reserve.length - 1; i > 0; i--) {
+      placed = Math.floor(Math.random() * (i + 1));
+      left = side.reserve[i];
+      side.reserve[i] = side.reserve[placed];
+      side.reserve[placed] = left;
+    }
+    left = [];
+    placed = 0;
     for (i = 0; i < side.reserve.length; i++) {
       if (placeReserveUnit(side, side.reserve[i])) {
         placed += 1;
@@ -1548,7 +1508,7 @@
     if (!state || state.turn !== "player" || busy || battleOver()) {
       return;
     }
-    if (state.stepsLeft <= 0 && !state.player.crown) {
+    if (state.stepsLeft <= 0) {
       return;
     }
     if (reserveSize(state.player) <= 0) {
@@ -1560,41 +1520,161 @@
       hintEl.textContent = "На поле нет места для резерва.";
       return;
     }
-    if (!state.player.crown) {
-      state.stepsLeft -= 1;
-    }
+    state.stepsLeft -= 1;
     afterPlayerAction();
     setBanner("Резерв заполнил поле", "");
   }
 
+  function boardScore(side) {
+    return side.charges.length * 4 + side.walls.length;
+  }
+
+  function snapshotSide(side) {
+    return {
+      units: side.units.map(function (unit) {
+        return { id: unit.id, kind: unit.kind, color: unit.color, unitId: unit.unitId, name: unit.name, ability: unit.ability, power: unit.power, tough: unit.tough, hp: unit.hp, charge: unit.charge, r: unit.r, c: unit.c };
+      }),
+      walls: side.walls.map(function (wall) {
+        return { row: wall.row, col: wall.col, color: wall.color, hp: wall.hp, maxHp: wall.maxHp, merged: wall.merged };
+      }),
+      charges: side.charges.map(function (charge) {
+        return JSON.parse(JSON.stringify(charge));
+      }),
+      reserve: side.reserve.slice()
+    };
+  }
+
+  function restoreSide(side, snap) {
+    side.units = snap.units.map(function (unit) {
+      return { id: unit.id, kind: unit.kind, color: unit.color, unitId: unit.unitId, name: unit.name, ability: unit.ability, power: unit.power, tough: unit.tough, hp: unit.hp, charge: unit.charge, r: unit.r, c: unit.c };
+    });
+    side.walls = snap.walls.map(function (wall) {
+      return { row: wall.row, col: wall.col, color: wall.color, hp: wall.hp, maxHp: wall.maxHp, merged: wall.merged };
+    });
+    side.charges = snap.charges.map(function (charge) {
+      return JSON.parse(JSON.stringify(charge));
+    });
+    side.reserve = snap.reserve.slice();
+    rebuildGrid(side);
+  }
+
+  function enemyMove(fromCol, destCol) {
+    var unit = rearUnit(state.enemy, "enemy", fromCol);
+    var or;
+    var oc;
+    if (!unit || lockedUnit(state.enemy, unit) || fromCol === destCol) {
+      return false;
+    }
+    or = unit.r;
+    oc = unit.c;
+    clearUnit(state.enemy, unit);
+    if (!placeAtEnd(state.enemy, "enemy", unit, destCol)) {
+      unit.r = or;
+      unit.c = oc;
+      writeUnit(state.enemy, unit);
+      return false;
+    }
+    writeUnit(state.enemy, unit);
+    resolveBoard(state.enemy, "enemy");
+    return true;
+  }
+
+  function enemyDelete(r, c) {
+    var unit = state.enemy.grid[r][c];
+    var wall = wallAt(state.enemy, r, c);
+    var before;
+    var chains;
+    if (unit && lockedUnit(state.enemy, unit)) {
+      return false;
+    }
+    if (!unit && !wall) {
+      return false;
+    }
+    before = formationKeys(state.enemy);
+    if (unit) {
+      state.enemy.units = state.enemy.units.filter(function (item) { return item.id !== unit.id; });
+      pushReserve(state.enemy, unit);
+    } else {
+      wall.hp = 0;
+      state.enemy.walls = state.enemy.walls.filter(function (item) { return item.hp > 0; });
+    }
+    resolveBoard(state.enemy, "enemy");
+    chains = newFormationCount(before, formationKeys(state.enemy));
+    state.enemySteps += chains;
+    return true;
+  }
+
+  /* Бот тратит действия: собирает строй или стену, иначе удаляет, переставляет и призывает резерв. */
   async function enemyAct() {
-    var i;
+    var step;
+    var best;
     var col;
     var dest;
-    var unit;
+    var r;
+    var c;
+    var snap;
+    var score;
+    var moved;
+    var snapSteps;
     state.enemySteps = STEPS_PER_TURN;
-    for (i = 0; i < STEPS_PER_TURN; i++) {
-      col = i % COLS;
-      dest = (col + 1) % COLS;
-      unit = rearUnit(state.enemy, "enemy", col);
-      if (!unit || lockedUnit(state.enemy, unit)) {
-        continue;
+    for (step = 0; step < 8 && state.enemySteps > 0; step++) {
+      best = null;
+      snapSteps = state.enemySteps;
+      for (col = 0; col < COLS; col++) {
+        for (dest = 0; dest < COLS; dest++) {
+          if (col === dest) {
+            continue;
+          }
+          snap = snapshotSide(state.enemy);
+          if (!enemyMove(col, dest)) {
+            restoreSide(state.enemy, snap);
+            continue;
+          }
+          score = boardScore(state.enemy);
+          restoreSide(state.enemy, snap);
+          if (!best || score > best.score) {
+            best = { kind: "move", col: col, dest: dest, score: score };
+          }
+        }
       }
-      clearUnit(state.enemy, unit);
-      if (!placeAtEnd(state.enemy, "enemy", unit, dest)) {
-        writeUnit(state.enemy, unit);
-        continue;
+      for (r = 0; r < ROWS; r++) {
+        for (c = 0; c < COLS; c++) {
+          snap = snapshotSide(state.enemy);
+          if (!enemyDelete(r, c)) {
+            restoreSide(state.enemy, snap);
+            state.enemySteps = snapSteps;
+            continue;
+          }
+          score = boardScore(state.enemy);
+          restoreSide(state.enemy, snap);
+          state.enemySteps = snapSteps;
+          if (!best || score > best.score) {
+            best = { kind: "delete", r: r, c: c, score: score };
+          }
+        }
       }
-      writeUnit(state.enemy, unit);
+      moved = false;
+      if (best && best.score > boardScore(state.enemy)) {
+        if (best.kind === "move") {
+          moved = enemyMove(best.col, best.dest);
+        } else {
+          moved = enemyDelete(best.r, best.c);
+        }
+      } else if (reserveSize(state.enemy) > 0) {
+        moved = fillReserve(state.enemy, "enemy") > 0;
+      } else if (best) {
+        if (best.kind === "move") {
+          moved = enemyMove(best.col, best.dest);
+        } else {
+          moved = enemyDelete(best.r, best.c);
+        }
+      }
+      if (!moved) {
+        break;
+      }
       state.enemySteps -= 1;
-      resolveBoard(state.enemy, "enemy");
       render();
       await wait(180);
-    }
-    if (reserveSize(state.enemy) > 0 && state.enemySteps > 0) {
-      fillReserve(state.enemy, "enemy");
-      state.enemySteps -= 1;
-      render();
     }
   }
 
@@ -1826,18 +1906,6 @@
   reinforceBtn.addEventListener("click", tryReinforce);
   endTurnBtn.addEventListener("click", function () {
     confirmEndTurn();
-  });
-  spellBar.addEventListener("click", function (event) {
-    var btn = event.target.closest("button");
-    if (btn) {
-      castSpell(btn.getAttribute("data-spell"));
-    }
-  });
-  artifactBar.addEventListener("click", function (event) {
-    var btn = event.target.closest("button");
-    if (btn) {
-      toggleArtifact(btn.getAttribute("data-artifact"));
-    }
   });
   restartBtn.addEventListener("click", function () {
     overlayEl.classList.add("hidden");
