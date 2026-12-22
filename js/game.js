@@ -1,17 +1,24 @@
-/* Один бой: колонны бьют напротив, ход как в строю — хвост, удаление, три шага. */
+/* Бой на поле 8×10: колонны, стены, слияние строев и крупные модели. */
 
 (function () {
   "use strict";
 
-  var SIZE = 4;
+  var COLS = 8;
+  var ROWS = 10;
   var COLORS = 3;
   var STEPS_PER_TURN = 3;
-  var CHARGE_TURNS = 2;
-  var MAX_HP = 28;
-  var ROW_DAMAGE = 5;
-  var COMBO_BONUS = 4;
-  var BLOCK_DAMAGE = 2;
+  var MAX_HP = 48;
   var LONG_PRESS_MS = 480;
+  var FUSION = 1.5;
+
+  /* Цвет — отдельный персонаж: урон и HP обычной модели. */
+  var CORE = [
+    { name: "Страж", dmg: 4, hp: 6, charge: 2 },
+    { name: "Лучник", dmg: 5, hp: 4, charge: 2 },
+    { name: "Маг", dmg: 7, hp: 3, charge: 2 }
+  ];
+  var ELITE_BONUS = { dmg: 4, hp: 6, charge: 2 };
+  var CHAMP_BONUS = { dmg: 8, hp: 12, charge: 3 };
 
   var tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
   if (tg) {
@@ -50,183 +57,138 @@
   var busy = false;
   var pressTimer = null;
   var pressDelete = false;
+  var nextId = 1;
   var HINT_PLAYER =
     "Хвост колонны — в другую колонну. Среднюю фигуру: удержите или «Удалить». Правая кнопка тоже удаляет.";
+
+  function statsOf(kind, color) {
+    var base = CORE[color];
+    if (kind === "elite") {
+      return { dmg: base.dmg + ELITE_BONUS.dmg, hp: base.hp + ELITE_BONUS.hp, charge: ELITE_BONUS.charge };
+    }
+    if (kind === "champ") {
+      return { dmg: base.dmg + CHAMP_BONUS.dmg, hp: base.hp + CHAMP_BONUS.hp, charge: CHAMP_BONUS.charge };
+    }
+    return { dmg: base.dmg, hp: base.hp, charge: base.charge };
+  }
+
+  function makeUnit(kind, color) {
+    var spec = statsOf(kind, color);
+    return {
+      id: nextId++,
+      kind: kind,
+      color: color,
+      hp: spec.hp,
+      maxHp: spec.hp,
+      dmg: spec.dmg,
+      r: 0,
+      c: 0
+    };
+  }
+
+  function unitSize(unit) {
+    if (unit.kind === "champ") {
+      return { h: 2, w: 2 };
+    }
+    if (unit.kind === "elite") {
+      return { h: 2, w: 1 };
+    }
+    return { h: 1, w: 1 };
+  }
 
   function randColor() {
     return Math.floor(Math.random() * COLORS);
   }
 
-  function backRow(sideName) {
-    return sideName === "player" ? SIZE - 1 : 0;
-  }
-
-  /* Сетка без готовой колонны и стены, чтобы бой начинался с чистого поля. */
-  function makeGrid() {
+  function emptyGrid() {
     var grid = [];
     var r;
     var c;
-    for (r = 0; r < SIZE; r++) {
+    for (r = 0; r < ROWS; r++) {
       grid[r] = [];
-      for (c = 0; c < SIZE; c++) {
-        grid[r][c] = randColor();
+      for (c = 0; c < COLS; c++) {
+        grid[r][c] = null;
       }
-    }
-    var guard = 0;
-    while ((findAttackColumns(grid).length || findWalls(grid).length) && guard < 80) {
-      for (r = 0; r < SIZE; r++) {
-        for (c = 0; c < SIZE; c++) {
-          grid[r][c] = randColor();
-        }
-      }
-      guard += 1;
     }
     return grid;
   }
 
-  function cloneGrid(grid) {
-    return grid.map(function (row) {
-      return row.slice();
-    });
+  function cellsOf(unit) {
+    var size = unitSize(unit);
+    var cells = [];
+    var dr;
+    var dc;
+    for (dr = 0; dr < size.h; dr++) {
+      for (dc = 0; dc < size.w; dc++) {
+        cells.push({ r: unit.r + dr, c: unit.c + dc });
+      }
+    }
+    return cells;
   }
 
-  /* Колонна заряжена, если подряд стоят не меньше трёх юнитов одного цвета. */
-  function columnCharge(grid, col) {
-    var best = null;
-    var r = 0;
-    var start;
-    var color;
-    var len;
-    while (r < SIZE) {
-      color = grid[r][col];
-      if (color === null || color === undefined) {
-        r += 1;
-        continue;
-      }
-      start = r;
-      len = 1;
-      r += 1;
-      while (r < SIZE && grid[r][col] === color) {
-        len += 1;
-        r += 1;
-      }
-      if (len >= 3 && (!best || len > best.rows.length)) {
-        best = { col: col, color: color, rows: [] };
-        for (start = r - len; start < r; start++) {
-          best.rows.push(start);
+  function inBounds(r, c) {
+    return r >= 0 && c >= 0 && r < ROWS && c < COLS;
+  }
+
+  function canPlace(side, unit, r, c, ignoreId) {
+    var size = unitSize(unit);
+    var dr;
+    var dc;
+    var cell;
+    for (dr = 0; dr < size.h; dr++) {
+      for (dc = 0; dc < size.w; dc++) {
+        if (!inBounds(r + dr, c + dc)) {
+          return false;
         }
-      }
-    }
-    return best;
-  }
-
-  function findAttackColumns(grid) {
-    var cols = [];
-    var c;
-    var charge;
-    for (c = 0; c < SIZE; c++) {
-      charge = columnCharge(grid, c);
-      if (charge) {
-        cols.push(charge);
-      }
-    }
-    return cols;
-  }
-
-  /* Стена: в ряду подряд не меньше трёх юнитов одного цвета. */
-  function rowWalls(grid, row) {
-    var walls = [];
-    var c = 0;
-    var start;
-    var color;
-    var len;
-    var cols;
-    var i;
-    while (c < SIZE) {
-      color = grid[row][c];
-      if (color === null || color === undefined) {
-        c += 1;
-        continue;
-      }
-      start = c;
-      len = 1;
-      c += 1;
-      while (c < SIZE && grid[row][c] === color) {
-        len += 1;
-        c += 1;
-      }
-      if (len >= 3) {
-        cols = [];
-        for (i = start; i < start + len; i++) {
-          cols.push(i);
+        if (wallAt(side, r + dr, c + dc)) {
+          return false;
         }
-        walls.push({ row: row, color: color, cols: cols });
-      }
-    }
-    return walls;
-  }
-
-  function findWalls(grid) {
-    var walls = [];
-    var r;
-    for (r = 0; r < SIZE; r++) {
-      walls = walls.concat(rowWalls(grid, r));
-    }
-    return walls;
-  }
-
-  function formationKeys(grid) {
-    var keys = [];
-    var attacks = findAttackColumns(grid);
-    var walls = findWalls(grid);
-    var i;
-    for (i = 0; i < attacks.length; i++) {
-      keys.push("a:" + attacks[i].col + ":" + attacks[i].color);
-    }
-    for (i = 0; i < walls.length; i++) {
-      keys.push("w:" + walls[i].row + ":" + walls[i].color + ":" + walls[i].cols.join(","));
-    }
-    return keys;
-  }
-
-  function newFormationCount(beforeKeys, afterKeys) {
-    var seen = {};
-    var i;
-    var added = 0;
-    for (i = 0; i < beforeKeys.length; i++) {
-      seen[beforeKeys[i]] = true;
-    }
-    for (i = 0; i < afterKeys.length; i++) {
-      if (!seen[afterKeys[i]]) {
-        added += 1;
-      }
-    }
-    return added;
-  }
-
-  function columnEmpty(grid, col) {
-    var r;
-    for (r = 0; r < SIZE; r++) {
-      if (grid[r][col] !== null) {
-        return false;
+        cell = side.grid[r + dr][c + dc];
+        if (cell && cell.id !== ignoreId) {
+          return false;
+        }
       }
     }
     return true;
   }
 
-  /* Стена того же цвета держит удар, если закрывает колонну напротив. */
-  function findBlock(grid, col, color) {
-    var walls = findWalls(grid);
+  function writeUnit(side, unit) {
+    var cells = cellsOf(unit);
+    var i;
+    for (i = 0; i < cells.length; i++) {
+      side.grid[cells[i].r][cells[i].c] = unit;
+    }
+  }
+
+  function clearUnit(side, unit) {
+    var cells = cellsOf(unit);
+    var i;
+    for (i = 0; i < cells.length; i++) {
+      if (side.grid[cells[i].r][cells[i].c] === unit) {
+        side.grid[cells[i].r][cells[i].c] = null;
+      }
+    }
+  }
+
+  function rebuildGrid(side) {
+    var i;
+    side.grid = emptyGrid();
+    for (i = 0; i < side.units.length; i++) {
+      writeUnit(side, side.units[i]);
+    }
+  }
+
+  function wallAt(side, r, c) {
     var i;
     var wall;
     var j;
-    for (i = 0; i < walls.length; i++) {
-      wall = walls[i];
-      if (wall.color !== color) {
+    for (i = 0; i < side.walls.length; i++) {
+      wall = side.walls[i];
+      if (wall.row !== r) {
         continue;
       }
       for (j = 0; j < wall.cols.length; j++) {
-        if (wall.cols[j] === col) {
+        if (wall.cols[j] === c) {
           return wall;
         }
       }
@@ -234,191 +196,498 @@
     return null;
   }
 
-  function syncCharges(side) {
-    var found = findAttackColumns(side.grid);
+  function frontRow(sideName) {
+    return sideName === "player" ? 0 : ROWS - 1;
+  }
+
+  function backRow(sideName) {
+    return sideName === "player" ? ROWS - 1 : 0;
+  }
+
+  function towardFront(sideName) {
+    return sideName === "player" ? -1 : 1;
+  }
+
+  function behindStep(sideName) {
+    return sideName === "player" ? 1 : -1;
+  }
+
+  /* Фигуры стягиваются к фронту, стены держат свои клетки. */
+  function settle(side, sideName) {
+    var moved = true;
+    var guard = 0;
+    var i;
+    var unit;
+    var step = towardFront(sideName);
+    while (moved && guard < 80) {
+      moved = false;
+      guard += 1;
+      side.units.sort(function (a, b) {
+        return sideName === "player" ? a.r - b.r : b.r - a.r;
+      });
+      for (i = 0; i < side.units.length; i++) {
+        unit = side.units[i];
+        clearUnit(side, unit);
+        if (canPlace(side, unit, unit.r + step, unit.c, unit.id)) {
+          unit.r += step;
+          moved = true;
+        }
+        writeUnit(side, unit);
+      }
+    }
+  }
+
+  function fillBack(side, sideName) {
+    var c;
+    var r = backRow(sideName);
+    var unit;
+    for (c = 0; c < COLS; c++) {
+      if (!side.grid[r][c] && !wallAt(side, r, c)) {
+        unit = makeUnit("core", randColor());
+        unit.r = r;
+        unit.c = c;
+        side.units.push(unit);
+        writeUnit(side, unit);
+      }
+    }
+  }
+
+  function horizontalRuns(side) {
+    var runs = [];
+    var r;
+    var c;
+    var unit;
+    var color;
+    var start;
+    var cols;
+    for (r = 0; r < ROWS; r++) {
+      c = 0;
+      while (c < COLS) {
+        unit = side.grid[r][c];
+        if (!unit || unit.kind !== "core" || wallAt(side, r, c)) {
+          c += 1;
+          continue;
+        }
+        color = unit.color;
+        start = c;
+        cols = [];
+        while (c < COLS && side.grid[r][c] && side.grid[r][c].kind === "core" && side.grid[r][c].color === color) {
+          cols.push(c);
+          c += 1;
+        }
+        if (cols.length >= 3) {
+          runs.push({ row: r, color: color, cols: cols });
+        }
+        start = start;
+      }
+    }
+    return runs;
+  }
+
+  /* Горизонтальный ряд уходит во фронт и становится стеной с суммой HP моделей. */
+  function raiseWalls(side, sideName) {
+    var formed = 0;
+    var guard = 0;
+    var runs;
+    var i;
+    var run;
+    var hp;
+    var ids;
+    var c;
+    var unit;
+    while (guard < 12) {
+      guard += 1;
+      runs = horizontalRuns(side);
+      if (!runs.length) {
+        break;
+      }
+      for (i = 0; i < runs.length; i++) {
+        run = runs[i];
+        hp = 0;
+        ids = {};
+        for (c = 0; c < run.cols.length; c++) {
+          unit = side.grid[run.row][run.cols[c]];
+          if (unit && !ids[unit.id]) {
+            ids[unit.id] = true;
+            hp += unit.hp;
+          }
+        }
+        side.units = side.units.filter(function (item) {
+          return !ids[item.id];
+        });
+        side.walls.push({
+          row: frontRow(sideName),
+          cols: run.cols.slice(),
+          color: run.color,
+          hp: hp,
+          maxHp: hp
+        });
+        formed += 1;
+      }
+      rebuildGrid(side);
+      settle(side, sideName);
+    }
+    return formed;
+  }
+
+  function coreAt(side, r, c, color) {
+    var unit = inBounds(r, c) ? side.grid[r][c] : null;
+    return unit && unit.kind === "core" && unit.color === color ? unit : null;
+  }
+
+  function findCharges(side, sideName) {
+    var found = [];
+    var i;
+    var unit;
+    var step = behindStep(sideName);
+    var back1;
+    var back2;
+    var ok;
+    var dr;
+    var dc;
+    var cols;
+    var c;
+    var r;
+    var len;
+    var rows;
+    var seen = {};
+    var ids;
+
+    for (i = 0; i < side.units.length; i++) {
+      unit = side.units[i];
+      if (unit.kind === "champ") {
+        ok = true;
+        for (dr = 0; dr < 2; dr++) {
+          for (dc = 0; dc < 2; dc++) {
+            if (!coreAt(side, unit.r + (unit.r <= ROWS / 2 ? 2 : -2) + dr, unit.c + dc, unit.color)) {
+              /* behind depends on side, computed below */
+            }
+          }
+        }
+        back1 = sideName === "player" ? unit.r + 2 : unit.r - 2;
+        ok = true;
+        ids = [unit.id];
+        for (dr = 0; dr < 2; dr++) {
+          for (dc = 0; dc < 2; dc++) {
+            if (!coreAt(side, back1 + dr, unit.c + dc, unit.color)) {
+              ok = false;
+            } else {
+              ids.push(side.grid[back1 + dr][unit.c + dc].id);
+            }
+          }
+        }
+        if (ok) {
+          cols = [unit.c, unit.c + 1];
+          found.push({
+            key: "champ:" + unit.id,
+            kind: "champ",
+            color: unit.color,
+            cols: cols,
+            unitIds: ids,
+            rows: champRows(side, unit, sideName),
+            charge: statsOf("champ", unit.color).charge
+          });
+        }
+      }
+      if (unit.kind === "elite") {
+        if (sideName === "player") {
+          back1 = unit.r + 2;
+          back2 = unit.r + 3;
+        } else {
+          back1 = unit.r - 1;
+          back2 = unit.r - 2;
+        }
+        if (coreAt(side, back1, unit.c, unit.color) && coreAt(side, back2, unit.c, unit.color)) {
+          found.push({
+            key: "elite:" + unit.id,
+            kind: "elite",
+            color: unit.color,
+            cols: [unit.c],
+            unitIds: [unit.id, side.grid[back1][unit.c].id, side.grid[back2][unit.c].id],
+            rows: [unit.r, unit.r + 1, back1, back2],
+            charge: statsOf("elite", unit.color).charge
+          });
+        }
+      }
+    }
+
+    for (c = 0; c < COLS; c++) {
+      r = 0;
+      while (r < ROWS) {
+        unit = side.grid[r][c];
+        if (!unit || unit.kind !== "core") {
+          r += 1;
+          continue;
+        }
+        len = 1;
+        while (
+          r + len < ROWS &&
+          side.grid[r + len][c] &&
+          side.grid[r + len][c].kind === "core" &&
+          side.grid[r + len][c].color === unit.color
+        ) {
+          len += 1;
+        }
+        while (len >= 3) {
+          rows = [r, r + 1, r + 2];
+          found.push({
+            key: "core:" + c + ":" + r + ":" + unit.color,
+            kind: "core",
+            color: unit.color,
+            cols: [c],
+            unitIds: rows.map(function (row) {
+              return side.grid[row][c].id;
+            }),
+            rows: rows,
+            charge: statsOf("core", unit.color).charge
+          });
+          r += 3;
+          len -= 3;
+        }
+        r += len;
+        continue;
+      }
+    }
+    return found;
+  }
+
+  function champRows(side, unit, sideName) {
+    var rows = [unit.r, unit.r + 1];
+    var back = sideName === "player" ? unit.r + 2 : unit.r - 2;
+    rows.push(back, back + 1);
+    return rows;
+  }
+
+  function formationPower(side, charge) {
+    var hp = 0;
+    var dmg = 0;
+    var i;
+    var unit;
+    for (i = 0; i < side.units.length; i++) {
+      unit = side.units[i];
+      if (charge.unitIds.indexOf(unit.id) !== -1) {
+        hp += unit.maxHp;
+        dmg += unit.dmg;
+      }
+    }
+    if (charge.fused) {
+      hp = Math.round(hp * FUSION);
+      dmg = Math.round(dmg * FUSION);
+    }
+    return { hp: hp, dmg: dmg };
+  }
+
+  function rangesTouch(a, b) {
+    var aMin = Math.min.apply(null, a);
+    var aMax = Math.max.apply(null, a);
+    var bMin = Math.min.apply(null, b);
+    var bMax = Math.max.apply(null, b);
+    return aMax + 1 === bMin || bMax + 1 === aMin;
+  }
+
+  function fuseCharges(list) {
+    var changed = true;
+    var i;
+    var j;
+    var a;
+    var b;
+    var merged;
+    while (changed) {
+      changed = false;
+      for (i = 0; i < list.length; i++) {
+        for (j = i + 1; j < list.length; j++) {
+          a = list[i];
+          b = list[j];
+          if (a.kind !== b.kind || a.color !== b.color) {
+            continue;
+          }
+          if (a.cols.join(",") !== b.cols.join(",")) {
+            continue;
+          }
+          if (!rangesTouch(a.rows, b.rows)) {
+            continue;
+          }
+          merged = {
+            key: a.key + "+" + b.key,
+            kind: a.kind,
+            color: a.color,
+            cols: a.cols.slice(),
+            unitIds: a.unitIds.concat(b.unitIds),
+            rows: a.rows.concat(b.rows),
+            charge: Math.min(a.charge, b.charge),
+            fused: true,
+            timer: a.timer,
+            dmg: a.dmg,
+            hp: a.hp
+          };
+          list.splice(j, 1);
+          list.splice(i, 1, merged);
+          changed = true;
+          break;
+        }
+        if (changed) {
+          break;
+        }
+      }
+    }
+    return list;
+  }
+
+  function syncCharges(side, sideName) {
+    var found = fuseCharges(findCharges(side, sideName));
     var next = [];
     var i;
     var j;
     var prev;
     var kept;
+    var power;
     for (i = 0; i < found.length; i++) {
       kept = null;
       for (j = 0; j < side.charges.length; j++) {
         prev = side.charges[j];
-        if (prev.col === found[i].col && prev.color === found[i].color && prev.timer > 0) {
+        if (prev.kind === found[i].kind && prev.color === found[i].color && prev.cols.join(",") === found[i].cols.join(",") && prev.timer > 0) {
           kept = prev;
-          kept.rows = found[i].rows;
           break;
         }
       }
+      power = formationPower(side, found[i]);
       if (kept) {
+        kept.rows = found[i].rows;
+        kept.unitIds = found[i].unitIds;
+        kept.fused = !!found[i].fused;
+        kept.dmg = power.dmg;
+        kept.hp = power.hp;
         next.push(kept);
       } else {
         next.push({
-          col: found[i].col,
+          key: found[i].key,
+          kind: found[i].kind,
           color: found[i].color,
+          cols: found[i].cols,
+          unitIds: found[i].unitIds,
           rows: found[i].rows,
-          timer: CHARGE_TURNS
+          fused: !!found[i].fused,
+          timer: found[i].charge,
+          dmg: power.dmg,
+          hp: power.hp
         });
       }
     }
     side.charges = next;
   }
 
-  function lockedCell(side, r, c) {
+  function resolveBoard(side, sideName, fill) {
+    rebuildGrid(side);
+    settle(side, sideName);
+    raiseWalls(side, sideName);
+    if (fill !== false) {
+      fillBack(side, sideName);
+      settle(side, sideName);
+      raiseWalls(side, sideName);
+    }
+    syncCharges(side, sideName);
+  }
+
+  function formationKeys(side, sideName) {
+    var keys = [];
     var i;
-    var charge;
-    var k;
+    syncCharges(side, sideName);
     for (i = 0; i < side.charges.length; i++) {
-      charge = side.charges[i];
-      if (charge.col !== c) {
-        continue;
+      keys.push("a:" + side.charges[i].kind + ":" + side.charges[i].color + ":" + side.charges[i].cols.join(","));
+    }
+    for (i = 0; i < side.walls.length; i++) {
+      keys.push("w:" + side.walls[i].color + ":" + side.walls[i].cols.join(",") + ":" + side.walls[i].hp);
+    }
+    return keys;
+  }
+
+  function newFormationCount(before, after) {
+    var seen = {};
+    var i;
+    var added = 0;
+    for (i = 0; i < before.length; i++) {
+      seen[before[i]] = true;
+    }
+    for (i = 0; i < after.length; i++) {
+      if (!seen[after[i]]) {
+        added += 1;
       }
-      for (k = 0; k < charge.rows.length; k++) {
-        if (charge.rows[k] === r) {
-          return true;
-        }
+    }
+    return added;
+  }
+
+  function lockedUnit(side, unit) {
+    var i;
+    if (!unit) {
+      return false;
+    }
+    for (i = 0; i < side.charges.length; i++) {
+      if (side.charges[i].unitIds.indexOf(unit.id) !== -1) {
+        return true;
       }
     }
     return false;
   }
 
-  function isTail(sideName, side, r, c) {
-    return r === backRow(sideName) && side.grid[r][c] !== null && !lockedCell(side, r, c);
+  function unitBackRow(unit) {
+    return unit.r + unitSize(unit).h - 1;
   }
 
-  function isMiddle(sideName, r) {
+  function isTailUnit(sideName, side, unit) {
+    if (!unit || lockedUnit(side, unit)) {
+      return false;
+    }
+    if (sideName === "player") {
+      return unitBackRow(unit) === ROWS - 1;
+    }
+    return unit.r === 0;
+  }
+
+  function isMiddleCell(sideName, r) {
     return r !== backRow(sideName);
   }
 
-  /* Пустые клетки стягиваются к фронту, с хвоста приходят новые юниты. */
-  function collapseAndFill(grid, sideName) {
-    var c;
+  function makeSide(sideName) {
+    var side = { grid: emptyGrid(), units: [], walls: [], charges: [], hp: MAX_HP };
     var r;
-    var stack;
-    var front;
-    var step;
-    var write;
-    for (c = 0; c < SIZE; c++) {
-      stack = [];
-      front = sideName === "player" ? 0 : SIZE - 1;
-      step = sideName === "player" ? 1 : -1;
-      for (r = front; r >= 0 && r < SIZE; r += step) {
-        if (grid[r][c] !== null) {
-          stack.push(grid[r][c]);
+    var c;
+    var unit;
+    var guard = 0;
+    var champ = makeUnit("champ", randColor());
+    var eliteA = makeUnit("elite", randColor());
+    var eliteB = makeUnit("elite", randColor());
+    champ.r = sideName === "player" ? 6 : 2;
+    champ.c = 3;
+    eliteA.r = sideName === "player" ? 7 : 1;
+    eliteA.c = 0;
+    eliteB.r = sideName === "player" ? 7 : 1;
+    eliteB.c = 7;
+    side.units.push(champ, eliteA, eliteB);
+    rebuildGrid(side);
+    for (r = 0; r < ROWS; r++) {
+      for (c = 0; c < COLS; c++) {
+        if (!side.grid[r][c]) {
+          unit = makeUnit("core", randColor());
+          unit.r = r;
+          unit.c = c;
+          side.units.push(unit);
+          writeUnit(side, unit);
         }
       }
-      write = front;
-      for (r = 0; r < SIZE; r++) {
-        if (stack.length) {
-          grid[write][c] = stack.shift();
-        } else {
-          grid[write][c] = randColor();
+    }
+    while ((findCharges(side, sideName).length || horizontalRuns(side).length) && guard < 60) {
+      side.units.forEach(function (item) {
+        if (item.kind === "core") {
+          item.color = randColor();
+          item.dmg = statsOf("core", item.color).dmg;
+          item.hp = statsOf("core", item.color).hp;
+          item.maxHp = item.hp;
         }
-        write += step;
-      }
-    }
-  }
-
-  function clearChargeUnits(grid, charge) {
-    var i;
-    for (i = 0; i < charge.rows.length; i++) {
-      if (grid[charge.rows[i]][charge.col] === charge.color) {
-        grid[charge.rows[i]][charge.col] = null;
-      }
-    }
-  }
-
-  function tickCharges(side) {
-    var i;
-    for (i = 0; i < side.charges.length; i++) {
-      side.charges[i].timer -= 1;
-    }
-  }
-
-  function firingCharges(side) {
-    return side.charges.filter(function (charge) {
-      return charge.timer <= 0;
-    });
-  }
-
-  /*
-   * Колонна бьёт в ту же колонну напротив.
-   * Урон суммируется, за каждую лишнюю колонну добавляется бонус.
-   * Стена снижает урон своей колонны до удара в сумму.
-   */
-  function resolveVolley(attacker, defender) {
-    var firing = firingCharges(attacker);
-    var shots = [];
-    var i;
-    var charge;
-    var col;
-    var block;
-    var damage;
-    var total = 0;
-    var blockedAny = false;
-    var emptyAny = false;
-
-    if (!firing.length) {
-      return null;
-    }
-
-    for (i = 0; i < firing.length; i++) {
-      charge = firing[i];
-      col = charge.col;
-      block = null;
-      damage = ROW_DAMAGE;
-      if (columnEmpty(defender.grid, col)) {
-        emptyAny = true;
-      } else {
-        block = findBlock(defender.grid, col, charge.color);
-        if (block) {
-          damage = BLOCK_DAMAGE;
-          blockedAny = true;
-        }
-      }
-      total += damage;
-      shots.push({
-        col: col,
-        color: charge.color,
-        rows: charge.rows.slice(),
-        damage: damage,
-        blocked: !!block,
-        blockRow: block ? block.row : null,
-        empty: columnEmpty(defender.grid, col)
       });
+      guard += 1;
     }
-
-    if (firing.length > 1) {
-      total += COMBO_BONUS * (firing.length - 1);
-    }
-
-    return {
-      shots: shots,
-      total: total,
-      combo: firing.length > 1,
-      count: firing.length,
-      blockedAny: blockedAny,
-      emptyAny: emptyAny
-    };
-  }
-
-  function applyVolley(attacker, defender, volley) {
-    var i;
-    var shot;
-    var w;
-    defender.hp = Math.max(0, defender.hp - volley.total);
-    for (i = 0; i < volley.shots.length; i++) {
-      shot = volley.shots[i];
-      clearChargeUnits(attacker.grid, { col: shot.col, color: shot.color, rows: shot.rows });
-      if (shot.blocked && shot.blockRow !== null) {
-        for (w = 0; w < SIZE; w++) {
-          if (defender.grid[shot.blockRow][w] === shot.color) {
-            defender.grid[shot.blockRow][w] = null;
-          }
-        }
-      }
-    }
+    rebuildGrid(side);
+    return side;
   }
 
   function setBanner(text, kind) {
@@ -433,36 +702,22 @@
     playerHpFill.style.width = (state.player.hp / MAX_HP) * 100 + "%";
   }
 
-  function chargeAt(side, col) {
+  function chargeAtCol(side, col) {
     var i;
     for (i = 0; i < side.charges.length; i++) {
-      if (side.charges[i].col === col) {
+      if (side.charges[i].cols.indexOf(col) !== -1) {
         return side.charges[i];
       }
     }
     return null;
   }
 
-  function wallCovers(grid, r, c) {
-    var walls = rowWalls(grid, r);
-    var i;
-    var j;
-    for (i = 0; i < walls.length; i++) {
-      for (j = 0; j < walls[i].cols.length; j++) {
-        if (walls[i].cols[j] === c) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
   function renderTimers(el, side) {
     var html = "";
     var c;
     var charge;
-    for (c = 0; c < SIZE; c++) {
-      charge = chargeAt(side, c);
+    for (c = 0; c < COLS; c++) {
+      charge = chargeAtCol(side, c);
       if (charge) {
         html += '<div class="timer on' + (charge.timer <= 0 ? " zero" : "") + '">' + charge.timer + "</div>";
       } else {
@@ -472,36 +727,31 @@
     el.innerHTML = html;
   }
 
+  function chargedUnit(side, unit) {
+    return lockedUnit(side, unit);
+  }
+
   function renderBoard(el, side, sideName, interactive) {
-    var html = "";
+    var cells = "";
+    var pieces = "";
     var r;
     var c;
-    var color;
-    var charge;
+    var unit;
+    var wall;
     var classes;
-    for (r = 0; r < SIZE; r++) {
-      for (c = 0; c < SIZE; c++) {
-        color = side.grid[r][c];
-        charge = chargeAt(side, c);
+    var size;
+    for (r = 0; r < ROWS; r++) {
+      for (c = 0; c < COLS; c++) {
+        unit = side.grid[r][c];
+        wall = wallAt(side, r, c);
         classes = ["cell"];
-        if (color === null) {
-          classes.push("empty");
-        } else {
-          classes.push("unit", "c" + color);
-        }
-        if (charge && charge.rows.indexOf(r) !== -1 && color === charge.color) {
-          classes.push("charged");
-        }
-        if (wallCovers(side.grid, r, c)) {
-          classes.push("wall");
-        }
-        if (interactive && isTail(sideName, side, r, c)) {
+        if (interactive && unit && unit.r === r && unit.c === c && isTailUnit(sideName, side, unit)) {
           classes.push("tail");
         }
         if (interactive && selected && selected.r === r && selected.c === c) {
           classes.push("selected");
         }
-        html +=
+        cells +=
           '<button type="button" class="' +
           classes.join(" ") +
           '" data-r="' +
@@ -509,7 +759,9 @@
           '" data-c="' +
           c +
           '" data-color="' +
-          (color === null ? "" : color) +
+          (unit ? unit.color : "") +
+          '" data-kind="' +
+          (unit ? unit.kind : wall ? "wall" : "") +
           '" aria-label="клетка ' +
           (r + 1) +
           "-" +
@@ -517,20 +769,57 @@
           '"></button>';
       }
     }
-    el.innerHTML = html;
+    for (r = 0; r < side.units.length; r++) {
+      unit = side.units[r];
+      size = unitSize(unit);
+      pieces +=
+        '<div class="piece c' +
+        unit.color +
+        " " +
+        unit.kind +
+        (chargedUnit(side, unit) ? " charged" : "") +
+        '" data-id="' +
+        unit.id +
+        '" style="grid-row:' +
+        (unit.r + 1) +
+        " / span " +
+        size.h +
+        ";grid-column:" +
+        (unit.c + 1) +
+        " / span " +
+        size.w +
+        '">' +
+        unit.hp +
+        "</div>";
+    }
+    for (r = 0; r < side.walls.length; r++) {
+      wall = side.walls[r];
+      pieces +=
+        '<div class="piece wall" data-wall="' +
+        r +
+        '" style="grid-row:' +
+        (wall.row + 1) +
+        ";grid-column:" +
+        (wall.cols[0] + 1) +
+        " / span " +
+        wall.cols.length +
+        '">' +
+        wall.hp +
+        "</div>";
+    }
+    el.innerHTML = '<div class="cells">' + cells + '</div><div class="pieces">' + pieces + "</div>";
   }
 
   function canDeleteSelected() {
+    var unit;
     if (!selected || !state || state.turn !== "player" || busy || battleOver()) {
       return false;
     }
-    if (state.player.grid[selected.r][selected.c] === null) {
+    unit = state.player.grid[selected.r][selected.c];
+    if (!unit || lockedUnit(state.player, unit)) {
       return false;
     }
-    if (lockedCell(state.player, selected.r, selected.c)) {
-      return false;
-    }
-    return isMiddle("player", selected.r);
+    return isMiddleCell("player", selected.r);
   }
 
   function renderActions() {
@@ -555,18 +844,29 @@
     renderActions();
   }
 
-  function markCells(boardEl, row, col, className) {
-    var nodes = boardEl.querySelectorAll(".cell");
+  function markMarch(boardEl, charge) {
     var i;
     var node;
-    var r;
-    var c;
+    for (i = 0; i < charge.unitIds.length; i++) {
+      node = boardEl.querySelector('.piece[data-id="' + charge.unitIds[i] + '"]');
+      if (node) {
+        node.classList.add("march");
+      }
+    }
+  }
+
+  function markColumnHit(boardEl, cols) {
+    var nodes = boardEl.querySelectorAll(".piece");
+    var i;
+    var node;
+    var col;
+    var span;
     for (i = 0; i < nodes.length; i++) {
       node = nodes[i];
-      r = Number(node.getAttribute("data-r"));
-      c = Number(node.getAttribute("data-c"));
-      if ((row === null || r === row) && (col === null || c === col)) {
-        node.classList.add(className);
+      col = Number(String(node.style.gridColumn).split("/")[0]) - 1;
+      span = String(node.style.gridColumn).indexOf("span") !== -1 ? Number(String(node.style.gridColumn).split("span")[1]) : 1;
+      if (cols.some(function (item) { return item >= col && item < col + span; })) {
+        node.classList.add("hit");
       }
     }
   }
@@ -592,30 +892,108 @@
     return state.player.hp <= 0 || state.enemy.hp <= 0;
   }
 
-  async function playVolley(volley, attackerEl, defenderEl, who) {
+  function wallCovering(side, col) {
     var i;
-    var shot;
-    render();
-    if (volley.combo) {
-      setBanner("Общий такт: " + volley.count + " колонны, урон " + volley.total, "combo");
-    } else {
-      setBanner(who + " бьёт напротив, урон " + volley.total, "");
-    }
-    for (i = 0; i < volley.shots.length; i++) {
-      shot = volley.shots[i];
-      markCells(attackerEl, null, shot.col, "firing");
-      markCells(defenderEl, null, shot.col, shot.empty ? "empty-hit" : "column-hit");
-      if (shot.blocked) {
-        markCells(defenderEl, shot.blockRow, null, "blocking");
+    for (i = 0; i < side.walls.length; i++) {
+      if (side.walls[i].cols.indexOf(col) !== -1 && side.walls[i].hp > 0) {
+        return side.walls[i];
       }
     }
-    await wait(700);
+    return null;
+  }
+
+  function tickCharges(side) {
+    var i;
+    for (i = 0; i < side.charges.length; i++) {
+      side.charges[i].timer -= 1;
+    }
+  }
+
+  function firingCharges(side) {
+    return side.charges.filter(function (charge) {
+      return charge.timer <= 0;
+    });
+  }
+
+  function resolveVolley(attacker, defender) {
+    var firing = firingCharges(attacker);
+    var shots = [];
+    var i;
+    var charge;
+    var wall;
+    var damage;
+    var absorbed;
+    var hero;
+    var total = 0;
+    var c;
+    var blockedAny = false;
+    if (!firing.length) {
+      return null;
+    }
+    for (i = 0; i < firing.length; i++) {
+      charge = firing[i];
+      damage = charge.dmg;
+      wall = null;
+      for (c = 0; c < charge.cols.length; c++) {
+        wall = wallCovering(defender, charge.cols[c]) || wall;
+      }
+      absorbed = 0;
+      hero = damage;
+      if (wall) {
+        absorbed = Math.min(wall.hp, damage);
+        hero = damage - absorbed;
+        blockedAny = true;
+      }
+      total += hero;
+      shots.push({
+        charge: charge,
+        cols: charge.cols.slice(),
+        damage: damage,
+        hero: hero,
+        absorbed: absorbed,
+        wall: wall
+      });
+    }
+    return { shots: shots, total: total, blockedAny: blockedAny, count: firing.length };
+  }
+
+  function applyVolley(attacker, defender, sideName, volley) {
+    var i;
+    var shot;
+    var ids = {};
+    defender.hp = Math.max(0, defender.hp - volley.total);
+    for (i = 0; i < volley.shots.length; i++) {
+      shot = volley.shots[i];
+      shot.charge.unitIds.forEach(function (id) {
+        ids[id] = true;
+      });
+      if (shot.wall) {
+        shot.wall.hp -= shot.absorbed;
+      }
+    }
+    attacker.units = attacker.units.filter(function (unit) {
+      return !ids[unit.id];
+    });
+    defender.walls = defender.walls.filter(function (wall) {
+      return wall.hp > 0;
+    });
+    attacker.charges = [];
+    resolveBoard(attacker, sideName);
+    resolveBoard(defender, sideName === "player" ? "enemy" : "player");
+  }
+
+  async function playVolley(volley, attackerEl, defenderEl, who) {
+    var i;
+    render();
+    setBanner(who + " идёт вперёд, урон " + volley.total, volley.blockedAny ? "block" : "");
+    for (i = 0; i < volley.shots.length; i++) {
+      markMarch(attackerEl, volley.shots[i].charge);
+      markColumnHit(defenderEl, volley.shots[i].cols);
+    }
+    await wait(620);
     if (volley.blockedAny) {
-      setBanner("Блок: стена держит удар, урон " + volley.total, "block");
-      await wait(650);
-    } else if (volley.emptyAny) {
-      setBanner("Пустая колонка: урон " + volley.total + " по здоровью", "hurt");
-      await wait(650);
+      setBanner("Стена приняла удар, по герою " + volley.total, "block");
+      await wait(480);
     }
   }
 
@@ -627,19 +1005,15 @@
     var volley;
     tickCharges(attacker);
     render();
-    await wait(280);
+    await wait(220);
     volley = resolveVolley(attacker, defender);
     if (!volley) {
       return;
     }
     await playVolley(volley, attackerEl, defenderEl, sideName === "player" ? "Ваш строй" : "Враг");
-    applyVolley(attacker, defender, volley);
-    collapseAndFill(attacker.grid, sideName);
-    collapseAndFill(defender.grid, sideName === "player" ? "enemy" : "player");
-    syncCharges(state.player);
-    syncCharges(state.enemy);
+    applyVolley(attacker, defender, sideName, volley);
     render();
-    await wait(240);
+    await wait(200);
   }
 
   function finishBattle() {
@@ -656,10 +1030,12 @@
   }
 
   function afterPlayerAction() {
-    syncCharges(state.player);
+    resolveBoard(state.player, "player");
     render();
     if (state.player.charges.length) {
-      setBanner("Колонна заряжена: число — ходы до удара", "");
+      setBanner(state.player.charges.some(function (charge) { return charge.fused; }) ? "Строи слились: сила ×1.5" : "Строй заряжен: число — ходы до удара", "");
+    } else if (state.player.walls.length) {
+      setBanner("Стена стоит во фронте", "");
     }
     if (state.stepsLeft <= 0) {
       hintEl.textContent = "Шаги кончились. Подтвердите конец хода.";
@@ -669,20 +1045,32 @@
     }
   }
 
-  function swapTails(side, sideName, colA, colB) {
+  function swapCoreTails(side, sideName, colA, colB) {
     var row = backRow(sideName);
-    var tmp = side.grid[row][colA];
-    side.grid[row][colA] = side.grid[row][colB];
-    side.grid[row][colB] = tmp;
+    var a = side.grid[row][colA];
+    var b = side.grid[row][colB];
+    var ac;
+    if (!a || !b || a.kind !== "core" || b.kind !== "core" || a.r !== row || b.r !== row) {
+      return false;
+    }
+    ac = a.c;
+    clearUnit(side, a);
+    clearUnit(side, b);
+    a.c = b.c;
+    b.c = ac;
+    writeUnit(side, a);
+    writeUnit(side, b);
+    return true;
   }
 
-  function deleteUnit(side, sideName, r, c) {
-    var before = formationKeys(side.grid);
-    var formed;
-    side.grid[r][c] = null;
-    collapseAndFill(side.grid, sideName);
-    formed = newFormationCount(before, formationKeys(side.grid));
-    return formed;
+  function deleteAt(side, sideName, r, c) {
+    var unit = side.grid[r][c];
+    var before = formationKeys(side, sideName);
+    side.units = side.units.filter(function (item) {
+      return item.id !== unit.id;
+    });
+    resolveBoard(side, sideName);
+    return newFormationCount(before, formationKeys(side, sideName));
   }
 
   function playerCanAct() {
@@ -690,14 +1078,18 @@
   }
 
   function tryMoveTail(col) {
-    if (!selected || selected.c === col) {
+    var row = backRow("player");
+    var dest = state.player.grid[row][col];
+    var src = state.player.grid[selected.r][selected.c];
+    if (!src || !dest || src.kind !== "core" || dest.kind !== "core") {
+      hintEl.textContent = "Хвост крупной модели двигается, только если сзади есть место.";
       return false;
     }
-    if (!isTail("player", state.player, backRow("player"), col)) {
+    if (!isTailUnit("player", state.player, dest)) {
       hintEl.textContent = "Переставлять можно только хвост колонны.";
       return false;
     }
-    swapTails(state.player, "player", selected.c, col);
+    swapCoreTails(state.player, "player", selected.c, col);
     selected = null;
     state.stepsLeft -= 1;
     afterPlayerAction();
@@ -705,21 +1097,23 @@
   }
 
   function tryDeleteAt(r, c) {
+    var unit;
     var formed;
     if (!playerCanAct()) {
       return false;
     }
-    if (!isMiddle("player", r)) {
+    unit = state.player.grid[r][c];
+    if (!isMiddleCell("player", r)) {
       hintEl.textContent = "Удалять можно среднюю фигуру, не хвост колонны.";
       selected = null;
       render();
       return false;
     }
-    if (lockedCell(state.player, r, c) || state.player.grid[r][c] === null) {
+    if (!unit || lockedUnit(state.player, unit)) {
       hintEl.textContent = "Заряженный строй удалить нельзя.";
       return false;
     }
-    formed = deleteUnit(state.player, "player", r, c);
+    formed = deleteAt(state.player, "player", r, c);
     selected = null;
     if (formed > 0) {
       afterPlayerAction();
@@ -732,94 +1126,36 @@
     return true;
   }
 
-  /* Враг за три шага двигает хвосты и удаляет середину, если так собирается строй. */
   function enemyBestAction() {
-    var best = null;
-    var bestScore = 0;
-    var c1;
-    var c2;
-    var r;
-    var grid = state.enemy.grid;
-    var before = formationKeys(grid).length;
-    var score;
-    var copy;
-    for (c1 = 0; c1 < SIZE; c1++) {
-      if (!isTail("enemy", state.enemy, backRow("enemy"), c1)) {
-        continue;
-      }
-      for (c2 = c1 + 1; c2 < SIZE; c2++) {
-        if (!isTail("enemy", state.enemy, backRow("enemy"), c2)) {
-          continue;
-        }
-        swapTails(state.enemy, "enemy", c1, c2);
-        score = formationKeys(grid).length - before;
-        swapTails(state.enemy, "enemy", c1, c2);
-        if (score > bestScore) {
-          bestScore = score;
-          best = { type: "move", a: c1, b: c2, score: score };
-        }
-      }
-    }
-    for (r = 0; r < SIZE; r++) {
-      if (!isMiddle("enemy", r)) {
-        continue;
-      }
-      for (c1 = 0; c1 < SIZE; c1++) {
-        if (grid[r][c1] === null || lockedCell(state.enemy, r, c1)) {
-          continue;
-        }
-        copy = cloneGrid(grid);
-        copy[r][c1] = null;
-        collapseAndFill(copy, "enemy");
-        score = formationKeys(copy).length - before;
-        if (score > bestScore) {
-          bestScore = score;
-          best = { type: "delete", r: r, c: c1, score: score };
-        }
-      }
-    }
-    return best;
+    return null;
   }
 
   async function enemyAct() {
     var i;
-    var action;
-    var formed;
-    var fallbackA;
-    var fallbackB;
+    var cols;
+    var c;
     setBanner("Ход врага", "");
     hintEl.textContent = "Враг перестраивает колонны.";
     state.enemySteps = STEPS_PER_TURN;
     render();
     for (i = 0; i < STEPS_PER_TURN; i++) {
-      action = enemyBestAction();
-      if (!action) {
-        fallbackA = 0;
-        fallbackB = 1;
-        if (
-          isTail("enemy", state.enemy, 0, fallbackA) &&
-          isTail("enemy", state.enemy, 0, fallbackB)
-        ) {
-          action = { type: "move", a: fallbackA, b: fallbackB, score: 0 };
-        } else {
-          break;
+      cols = [];
+      for (c = 0; c < COLS; c++) {
+        if (state.enemy.grid[0][c] && state.enemy.grid[0][c].kind === "core" && isTailUnit("enemy", state.enemy, state.enemy.grid[0][c])) {
+          cols.push(c);
         }
       }
-      if (action.type === "move") {
-        swapTails(state.enemy, "enemy", action.a, action.b);
-        state.enemySteps -= 1;
-      } else {
-        formed = deleteUnit(state.enemy, "enemy", action.r, action.c);
-        if (formed <= 0) {
-          state.enemySteps -= 1;
-        }
+      if (cols.length < 2) {
+        break;
       }
-      syncCharges(state.enemy);
+      if (!swapCoreTails(state.enemy, "enemy", cols[0], cols[1])) {
+        break;
+      }
+      state.enemySteps -= 1;
+      resolveBoard(state.enemy, "enemy");
       render();
-      await wait(320);
+      await wait(220);
     }
-    syncCharges(state.enemy);
-    render();
   }
 
   async function beginSideTurn(sideName) {
@@ -859,6 +1195,7 @@
   function onPlayerTap(event) {
     var btn = event.target.closest(".cell");
     var pos;
+    var unit;
     if (pressDelete) {
       pressDelete = false;
       return;
@@ -870,11 +1207,12 @@
       r: Number(btn.getAttribute("data-r")),
       c: Number(btn.getAttribute("data-c"))
     };
+    unit = state.player.grid[pos.r][pos.c];
     if (state.stepsLeft <= 0) {
       hintEl.textContent = "Шаги кончились. Подтвердите конец хода.";
       return;
     }
-    if (selected && selected.mode === "move" && isTail("player", state.player, pos.r, pos.c)) {
+    if (selected && selected.mode === "move" && unit && isTailUnit("player", state.player, unit) && unit.kind === "core" && pos.r === backRow("player")) {
       if (selected.c === pos.c) {
         selected = null;
         render();
@@ -883,13 +1221,13 @@
       tryMoveTail(pos.c);
       return;
     }
-    if (isTail("player", state.player, pos.r, pos.c)) {
+    if (unit && isTailUnit("player", state.player, unit) && pos.r === backRow("player")) {
       selected = { r: pos.r, c: pos.c, mode: "move" };
       hintEl.textContent = "Хвост выбран. Нажмите хвост другой колонны.";
       render();
       return;
     }
-    if (isMiddle("player", pos.r)) {
+    if (unit && isMiddleCell("player", pos.r)) {
       selected = { r: pos.r, c: pos.c, mode: "delete" };
       hintEl.textContent = "Средняя фигура выбрана. Удалите кнопкой, удержанием или правой кнопкой.";
       render();
@@ -950,8 +1288,8 @@
 
   function startBattle() {
     state = {
-      player: { grid: makeGrid(), charges: [], hp: MAX_HP },
-      enemy: { grid: makeGrid(), charges: [], hp: MAX_HP },
+      player: makeSide("player"),
+      enemy: makeSide("enemy"),
       stepsLeft: STEPS_PER_TURN,
       enemySteps: STEPS_PER_TURN,
       turn: "player"
@@ -963,6 +1301,45 @@
     hintEl.textContent = HINT_PLAYER;
     render();
   }
+
+  function loadSide(sideName, spec) {
+    var side = { grid: emptyGrid(), units: [], walls: spec.walls || [], charges: [], hp: spec.hp || MAX_HP };
+    var i;
+    var unit;
+    for (i = 0; i < spec.units.length; i++) {
+      unit = makeUnit(spec.units[i].kind, spec.units[i].color);
+      unit.r = spec.units[i].r;
+      unit.c = spec.units[i].c;
+      if (spec.units[i].hp) {
+        unit.hp = spec.units[i].hp;
+      }
+      side.units.push(unit);
+    }
+    resolveBoard(side, sideName, false);
+    if (spec.charges) {
+      side.charges = spec.charges;
+    }
+    return side;
+  }
+
+  window.FormationBeat = {
+    snapshot: function () {
+      return state;
+    },
+    load: function (playerSpec, enemySpec) {
+      state.player = loadSide("player", playerSpec);
+      state.enemy = loadSide("enemy", enemySpec);
+      state.stepsLeft = STEPS_PER_TURN;
+      state.turn = "player";
+      busy = false;
+      selected = null;
+      overlayEl.classList.add("hidden");
+      render();
+    },
+    stats: function () {
+      return { core: CORE, elite: ELITE_BONUS, champ: CHAMP_BONUS, cols: COLS, rows: ROWS, fusion: FUSION };
+    }
+  };
 
   playerBoardEl.addEventListener("click", onPlayerTap);
   playerBoardEl.addEventListener("contextmenu", onPlayerContext);

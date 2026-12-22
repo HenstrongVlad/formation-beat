@@ -32,10 +32,10 @@ body {
   width: min(100vw, 430px);
   min-height: 100dvh;
   height: 100dvh;
-  padding: calc(8px + env(safe-area-inset-top)) 10px calc(8px + env(safe-area-inset-bottom));
+  padding: calc(4px + env(safe-area-inset-top)) 8px calc(4px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   overflow: hidden;
 }
 
@@ -43,31 +43,35 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .brand {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
   letter-spacing: 0.04em;
 }
 
-.player-name, .swaps-label, .hint, .side-title {
+.player-name, .swaps-label, .hint, .side-title, .roster {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 11px;
+}
+
+.roster {
+  line-height: 1.2;
 }
 
 .swaps {
-  min-width: 72px;
-  padding: 6px 10px;
-  border-radius: 12px;
+  min-width: 58px;
+  padding: 4px 8px;
+  border-radius: 10px;
   background: var(--panel);
   text-align: center;
 }
 
 #swaps-left {
   display: block;
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 700;
   color: var(--gold);
   line-height: 1;
@@ -76,23 +80,25 @@ body {
 .side {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 6px;
-  flex: 0 1 auto;
+  border-radius: 12px;
+  padding: 4px;
+  flex: 1 1 0;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .hp {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: 1;
   justify-content: flex-end;
 }
 
 .hp-bar {
-  width: min(46vw, 180px);
-  height: 10px;
+  width: min(42vw, 160px);
+  height: 8px;
   border-radius: 99px;
   background: #0d1018;
   overflow: hidden;
@@ -101,7 +107,6 @@ body {
 .hp-fill {
   height: 100%;
   width: 100%;
-  transform-origin: left center;
   transition: width 0.25s ease;
 }
 
@@ -111,38 +116,50 @@ body {
 .board-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 6px;
+  gap: 2px;
+  margin-top: 2px;
   align-items: center;
+  flex: 1;
+  min-height: 0;
 }
 
 .board {
+  position: relative;
+  width: min(100%, 392px);
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+.cells, .pieces {
+  position: absolute;
+  inset: 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  grid-template-rows: repeat(4, 1fr);
-  gap: 4px;
-  width: min(228px, 68vw);
-  height: min(228px, 68vw);
-  margin: 0 auto;
+  grid-template-columns: repeat(8, 1fr);
+  grid-template-rows: repeat(10, 1fr);
+  gap: 2px;
+}
+
+.pieces {
+  pointer-events: none;
 }
 
 .timers {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-  width: min(228px, 68vw);
-  height: 20px;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+  width: min(100%, 392px);
+  height: 14px;
 }
 
 .timer {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: 4px;
   font-weight: 700;
-  font-size: 14px;
+  font-size: 10px;
   color: transparent;
-  background: transparent;
 }
 
 .timer.on {
@@ -152,7 +169,6 @@ body {
 
 .timer.zero {
   background: #fff4d2;
-  animation: pulse 0.45s ease infinite alternate;
 }
 
 .cell {
@@ -161,82 +177,70 @@ body {
   min-width: 0;
   min-height: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: 4px;
   background: #141824;
-  position: relative;
+  padding: 0;
 }
-
-.cell.unit::after {
-  content: "";
-  position: absolute;
-  inset: 22% 18% 28%;
-  border-radius: 8px;
-  background: var(--unit);
-}
-
-/* Стрелка смотрит на противника: свои вверх, враг вниз. */
-.cell.unit::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  width: 0;
-  height: 0;
-  transform: translateX(-50%);
-  border-left: 5px solid transparent;
-  border-right: 5px solid transparent;
-}
-
-.player-side .cell.unit::before {
-  top: 10%;
-  border-bottom: 7px solid var(--unit);
-}
-
-.enemy-side .cell.unit::before {
-  bottom: 10%;
-  border-top: 7px solid var(--unit);
-}
-
-.cell.c0 { --unit: var(--c0); }
-.cell.c1 { --unit: var(--c1); }
-.cell.c2 { --unit: var(--c2); }
 
 .cell.tail {
-  box-shadow: inset 0 0 0 1px rgba(226, 177, 90, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(226, 177, 90, 0.55);
 }
 
 .cell.selected {
   outline: 2px solid var(--gold);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
-.cell.charged {
-  box-shadow: inset 0 0 0 2px rgba(226, 177, 90, 0.85);
+.piece {
+  position: relative;
+  border-radius: 4px;
+  background: var(--unit);
+  color: #12141c;
+  font-size: 9px;
+  font-weight: 700;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 1px;
+  line-height: 1;
 }
 
-.cell.wall {
-  box-shadow: inset 0 0 0 2px rgba(243, 239, 230, 0.7);
+.piece.c0 { --unit: var(--c0); }
+.piece.c1 { --unit: var(--c1); }
+.piece.c2 { --unit: var(--c2); }
+
+.piece.elite,
+.piece.champ {
+  box-shadow: inset 0 0 0 2px rgba(18, 20, 28, 0.35);
+  font-size: 11px;
 }
 
-.cell.firing {
-  animation: fire 0.45s ease;
+.piece.charged {
+  outline: 2px solid var(--gold);
 }
 
-.cell.blocking {
-  box-shadow: inset 0 0 0 3px #f3efe6;
+.piece.wall {
+  background: #d9d3c5;
+  color: #1a1408;
+  align-items: center;
 }
 
-.cell.column-hit {
-  outline: 2px solid #fff4d2;
-  outline-offset: 1px;
-  animation: hit 0.5s ease;
+.player-side .piece.march {
+  animation: march-up 0.55s ease;
+  z-index: 3;
 }
 
-.cell.empty-hit {
-  background: #3a2030;
+.enemy-side .piece.march {
+  animation: march-down 0.55s ease;
+  z-index: 3;
+}
+
+.piece.hit {
+  animation: hit 0.45s ease;
 }
 
 .beat-lane {
-  min-height: 40px;
+  min-height: 28px;
   flex: 0 0 auto;
   position: relative;
   display: flex;
@@ -245,11 +249,11 @@ body {
 }
 
 .beat-banner {
-  padding: 8px 12px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: #242a3d;
   color: var(--text);
-  font-size: 14px;
+  font-size: 12px;
   text-align: center;
 }
 
@@ -284,9 +288,9 @@ body {
 .turn-actions button {
   flex: 1;
   border: 0;
-  border-radius: 12px;
-  padding: 10px 12px;
-  font-size: 15px;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 14px;
   font-weight: 700;
 }
 
@@ -307,7 +311,7 @@ body {
 
 .hint {
   line-height: 1.25;
-  min-height: 30px;
+  min-height: 28px;
   font-size: 11px;
 }
 
@@ -354,19 +358,18 @@ body {
   font-weight: 700;
 }
 
-@keyframes pulse {
-  from { transform: scale(1); }
-  to { transform: scale(1.06); }
+@keyframes march-up {
+  from { transform: translateY(0); }
+  to { transform: translateY(-18px); }
 }
 
-@keyframes fire {
-  0% { transform: scale(1); }
-  40% { transform: scale(1.08); filter: brightness(1.35); }
-  100% { transform: scale(1); }
+@keyframes march-down {
+  from { transform: translateY(0); }
+  to { transform: translateY(18px); }
 }
 
 @keyframes hit {
   0% { filter: brightness(1); }
-  40% { filter: brightness(1.8); }
+  40% { filter: brightness(1.7); }
   100% { filter: brightness(1); }
 }
