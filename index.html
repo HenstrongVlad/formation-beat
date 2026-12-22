@@ -21,13 +21,13 @@
           <span id="swaps-left">3</span>
         </div>
         <div class="swaps" aria-live="polite">
-          <span class="swaps-label">Сундук</span>
+          <span class="swaps-label">Резерв</span>
           <span id="chest-left">0</span>
         </div>
       </div>
     </header>
 
-    <p id="roster" class="roster">В ролике есть дракон, ангел, феникс, рыцарь смерти, колдун и джинн. Полный состав и числа фигур в отчёте не даны.</p>
+    <p id="roster" class="roster">Сила / стойкость. Три базовых вида фракции, элита и чемпион.</p>
 
     <section class="side enemy-side" aria-label="Враг">
       <div class="side-head">
@@ -80,10 +80,18 @@
 
     <div class="turn-actions">
       <button id="delete-btn" type="button" hidden>Удалить</button>
+      <button id="reinforce-btn" type="button">Подкрепление</button>
       <button id="end-turn-btn" type="button">Закончить ход</button>
     </div>
 
-    <p id="hint" class="hint">Фигуру можно перенести в другую колонну. Среднюю фигуру: удержите или «Удалить». Сундук копит число, выход фигур в ролике не показан.</p>
+    <p id="hint" class="hint">Задний отряд колонки ставится в конец другой. Удаление отряда или стены стоит действие. Цепочка возвращает действие.</p>
+
+    <div id="faction-overlay" class="end-overlay" role="dialog" aria-modal="true">
+      <div class="end-card">
+        <div class="end-title">Фракция</div>
+        <div id="faction-list" class="faction-list"></div>
+      </div>
+    </div>
 
     <div id="end-overlay" class="end-overlay hidden" role="dialog" aria-modal="true">
       <div class="end-card">
