@@ -93,6 +93,9 @@
     if (unit.kind === "elite") {
       return { h: 2, w: 1 };
     }
+    if (unit.kind === "fused") {
+      return { h: 1, w: 3 };
+    }
     return { h: 1, w: 1 };
   }
 
@@ -181,16 +184,10 @@
   function wallAt(side, r, c) {
     var i;
     var wall;
-    var j;
     for (i = 0; i < side.walls.length; i++) {
       wall = side.walls[i];
-      if (wall.row !== r) {
-        continue;
-      }
-      for (j = 0; j < wall.cols.length; j++) {
-        if (wall.cols[j] === c) {
-          return wall;
-        }
+      if (wall.row === r && wall.col === c && wall.hp > 0) {
+        return wall;
       }
     }
     return null;
@@ -284,73 +281,46 @@
     return runs;
   }
 
-  function wallsOverlap(a, b) {
+  function wallCell(side, row, col) {
     var i;
-    for (i = 0; i < a.cols.length; i++) {
-      if (b.cols.indexOf(a.cols[i]) !== -1) {
-        return true;
+    for (i = 0; i < side.walls.length; i++) {
+      if (side.walls[i].row === row && side.walls[i].col === col) {
+        return side.walls[i];
       }
     }
-    return false;
+    return null;
   }
 
-  /* Стены одного фронта с общей клеткой становятся одной стеной с суммой HP. */
-  function mergeWalls(side) {
-    var merged = true;
+  /* Если две стены попали в одну клетку, HP этой клетки складывается. */
+  function mergeWallCells(side) {
     var i;
-    var j;
-    var a;
-    var b;
-    var cols;
-    var seen;
-    var k;
-    while (merged) {
-      merged = false;
-      for (i = 0; i < side.walls.length; i++) {
-        for (j = i + 1; j < side.walls.length; j++) {
-          a = side.walls[i];
-          b = side.walls[j];
-          if (a.row !== b.row || !wallsOverlap(a, b)) {
-            continue;
-          }
-          seen = {};
-          cols = [];
-          for (k = 0; k < a.cols.length; k++) {
-            seen[a.cols[k]] = true;
-          }
-          for (k = 0; k < b.cols.length; k++) {
-            seen[b.cols[k]] = true;
-          }
-          for (k = 0; k < COLS; k++) {
-            if (seen[k]) {
-              cols.push(k);
-            }
-          }
-          a.cols = cols;
-          a.hp += b.hp;
-          a.maxHp += b.maxHp;
-          side.walls.splice(j, 1);
-          merged = true;
-          break;
-        }
-        if (merged) {
-          break;
-        }
+    var wall;
+    var prev;
+    var next = [];
+    for (i = 0; i < side.walls.length; i++) {
+      wall = side.walls[i];
+      prev = wallCell({ walls: next }, wall.row, wall.col);
+      if (prev) {
+        prev.hp += wall.hp;
+        prev.maxHp += wall.maxHp;
+      } else {
+        next.push(wall);
       }
     }
+    side.walls = next;
   }
 
-  /* Горизонтальный ряд уходит во фронт и становится стеной с суммой HP моделей. */
+  /* Горизонтальный ряд уходит во фронт. Каждая модель становится отдельной клеткой стены со своим HP. */
   function raiseWalls(side, sideName) {
     var formed = 0;
     var guard = 0;
     var runs;
     var i;
     var run;
-    var hp;
     var ids;
     var c;
     var unit;
+    var row = frontRow(sideName);
     while (guard < 12) {
       guard += 1;
       runs = horizontalRuns(side);
@@ -359,31 +329,30 @@
       }
       for (i = 0; i < runs.length; i++) {
         run = runs[i];
-        hp = 0;
         ids = {};
         for (c = 0; c < run.cols.length; c++) {
           unit = side.grid[run.row][run.cols[c]];
           if (unit && !ids[unit.id]) {
             ids[unit.id] = true;
-            hp += unit.hp;
+            side.walls.push({
+              row: row,
+              col: run.cols[c],
+              color: run.color,
+              hp: unit.hp,
+              maxHp: unit.hp
+            });
           }
         }
         side.units = side.units.filter(function (item) {
           return !ids[item.id];
         });
-        side.walls.push({
-          row: frontRow(sideName),
-          cols: run.cols.slice(),
-          color: run.color,
-          hp: hp,
-          maxHp: hp
-        });
         formed += 1;
       }
+      mergeWallCells(side);
       rebuildGrid(side);
       settle(side, sideName);
     }
-    mergeWalls(side);
+    mergeWallCells(side);
     return formed;
   }
 
@@ -468,6 +437,24 @@
       }
     }
 
+    for (i = 0; i < side.units.length; i++) {
+      unit = side.units[i];
+      if (unit.kind === "fused") {
+        found.push({
+          key: "fused:" + unit.id,
+          kind: "fused",
+          color: unit.color,
+          cols: [unit.originCol],
+          unitIds: [unit.id],
+          rows: [unit.r],
+          charge: statsOf("core", unit.color).charge,
+          fused: true,
+          dmg: unit.dmg,
+          hp: unit.hp
+        });
+      }
+    }
+
     for (c = 0; c < COLS; c++) {
       r = 0;
       while (r < ROWS) {
@@ -520,6 +507,14 @@
     var dmg = 0;
     var i;
     var unit;
+    if (charge.kind === "fused") {
+      for (i = 0; i < side.units.length; i++) {
+        unit = side.units[i];
+        if (charge.unitIds.indexOf(unit.id) !== -1) {
+          return { hp: unit.hp, dmg: unit.dmg };
+        }
+      }
+    }
     for (i = 0; i < side.units.length; i++) {
       unit = side.units[i];
       if (charge.unitIds.indexOf(unit.id) !== -1) {
@@ -598,6 +593,7 @@
     var prev;
     var kept;
     var power;
+    var unit;
     for (i = 0; i < found.length; i++) {
       kept = null;
       for (j = 0; j < side.charges.length; j++) {
@@ -616,6 +612,14 @@
         kept.hp = power.hp;
         next.push(kept);
       } else {
+        unit = null;
+        if (found[i].kind === "fused") {
+          for (j = 0; j < side.units.length; j++) {
+            if (side.units[j].id === found[i].unitIds[0]) {
+              unit = side.units[j];
+            }
+          }
+        }
         next.push({
           key: found[i].key,
           kind: found[i].kind,
@@ -624,13 +628,84 @@
           unitIds: found[i].unitIds,
           rows: found[i].rows,
           fused: !!found[i].fused,
-          timer: found[i].charge,
+          timer: unit && unit.timer ? unit.timer : found[i].charge,
           dmg: power.dmg,
           hp: power.hp
         });
       }
     }
     side.charges = next;
+  }
+
+  function fusedAnchor(col) {
+    if (col <= 0) {
+      return 0;
+    }
+    if (col >= COLS - 2) {
+      return COLS - 3;
+    }
+    return col - 1;
+  }
+
+  function rowFree(side, row, col) {
+    var dc;
+    for (dc = 0; dc < 3; dc++) {
+      if (wallAt(side, row, col + dc) || side.grid[row][col + dc]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /* Два строя по 3, стоящие друг за другом, становятся одним рядом из 3 клеток. */
+  function collapseFusions(side, sideName) {
+    var changed = false;
+    var i;
+    var charge;
+    var ids;
+    var unit;
+    var fused;
+    var anchor;
+    var row;
+    var timer;
+    var guard;
+    for (i = 0; i < side.charges.length; i++) {
+      charge = side.charges[i];
+      if (!charge.fused || charge.kind !== "core") {
+        continue;
+      }
+      ids = {};
+      charge.unitIds.forEach(function (id) {
+        ids[id] = true;
+      });
+      side.units = side.units.filter(function (item) {
+        return !ids[item.id];
+      });
+      rebuildGrid(side);
+      settle(side, sideName);
+      anchor = fusedAnchor(charge.cols[0]);
+      row = frontRow(sideName);
+      guard = 0;
+      while (guard < ROWS && row >= 0 && row < ROWS && !rowFree(side, row, anchor)) {
+        row += sideName === "player" ? 1 : -1;
+        guard += 1;
+      }
+      fused = makeUnit("core", charge.color);
+      fused.kind = "fused";
+      fused.dmg = charge.dmg;
+      fused.hp = charge.hp;
+      fused.maxHp = charge.hp;
+      fused.originCol = charge.cols[0];
+      fused.timer = charge.timer;
+      fused.r = row;
+      fused.c = anchor;
+      side.units.push(fused);
+      writeUnit(side, fused);
+      timer = charge.timer;
+      changed = true;
+      charge.timer = timer;
+    }
+    return changed;
   }
 
   function resolveBoard(side, sideName, fill) {
@@ -643,6 +718,11 @@
       raiseWalls(side, sideName);
     }
     syncCharges(side, sideName);
+    if (collapseFusions(side, sideName)) {
+      settle(side, sideName);
+      raiseWalls(side, sideName);
+      syncCharges(side, sideName);
+    }
   }
 
   function formationKeys(side, sideName) {
@@ -653,7 +733,7 @@
       keys.push("a:" + side.charges[i].kind + ":" + side.charges[i].color + ":" + side.charges[i].cols.join(","));
     }
     for (i = 0; i < side.walls.length; i++) {
-      keys.push("w:" + side.walls[i].color + ":" + side.walls[i].cols.join(",") + ":" + side.walls[i].hp);
+      keys.push("w:" + side.walls[i].color + ":" + side.walls[i].col + ":" + side.walls[i].hp);
     }
     return keys;
   }
@@ -828,7 +908,7 @@
     var charge;
     for (i = 0; i < side.charges.length; i++) {
       charge = side.charges[i];
-      if (charge.fused && charge.unitIds.indexOf(unit.id) !== -1) {
+      if (charge.fused && charge.kind !== "fused" && charge.unitIds.indexOf(unit.id) !== -1) {
         return charge;
       }
     }
@@ -982,9 +1062,7 @@
         '" style="grid-row:' +
         (wall.row + 1) +
         ";grid-column:" +
-        (wall.cols[0] + 1) +
-        " / span " +
-        wall.cols.length +
+        (wall.col + 1) +
         '">' +
         wall.hp +
         "</div>";
@@ -1083,7 +1161,7 @@
   function wallCovering(side, col) {
     var i;
     for (i = 0; i < side.walls.length; i++) {
-      if (side.walls[i].cols.indexOf(col) !== -1 && side.walls[i].hp > 0) {
+      if (side.walls[i].col === col && side.walls[i].hp > 0) {
         return side.walls[i];
       }
     }
@@ -1114,6 +1192,8 @@
     var hero;
     var total = 0;
     var c;
+    var hits;
+    var take;
     var blockedAny = false;
     if (!firing.length) {
       return null;
@@ -1121,16 +1201,18 @@
     for (i = 0; i < firing.length; i++) {
       charge = firing[i];
       damage = charge.dmg;
-      wall = null;
-      for (c = 0; c < charge.cols.length; c++) {
-        wall = wallCovering(defender, charge.cols[c]) || wall;
-      }
       absorbed = 0;
       hero = damage;
-      if (wall) {
-        absorbed = Math.min(wall.hp, damage);
-        hero = damage - absorbed;
-        blockedAny = true;
+      hits = [];
+      for (c = 0; c < charge.cols.length; c++) {
+        wall = wallCovering(defender, charge.cols[c]);
+        if (wall && hero > 0) {
+          take = Math.min(wall.hp, hero);
+          hits.push({ wall: wall, absorbed: take });
+          absorbed += take;
+          hero -= take;
+          blockedAny = true;
+        }
       }
       total += hero;
       shots.push({
@@ -1139,7 +1221,7 @@
         damage: damage,
         hero: hero,
         absorbed: absorbed,
-        wall: wall
+        hits: hits
       });
     }
     return { shots: shots, total: total, blockedAny: blockedAny, count: firing.length };
@@ -1149,14 +1231,15 @@
     var i;
     var shot;
     var ids = {};
+    var c;
     defender.hp = Math.max(0, defender.hp - volley.total);
     for (i = 0; i < volley.shots.length; i++) {
       shot = volley.shots[i];
       shot.charge.unitIds.forEach(function (id) {
         ids[id] = true;
       });
-      if (shot.wall) {
-        shot.wall.hp -= shot.absorbed;
+      for (c = 0; c < shot.hits.length; c++) {
+        shot.hits[c].wall.hp -= shot.hits[c].absorbed;
       }
     }
     attacker.units = attacker.units.filter(function (unit) {
