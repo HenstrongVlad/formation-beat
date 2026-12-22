@@ -7,9 +7,8 @@
   var ROWS = 7;
   var COLORS = 3;
   var STEPS_PER_TURN = 3;
-  /* В отчёте есть текущие HP 100 и 55. Стартовая пара героев там не названа. */
   var PLAYER_HP = 100;
-  var ENEMY_HP = 55;
+  var ENEMY_HP = 100;
   var LONG_PRESS_MS = 480;
 
   /* Цвет — отдельный персонаж: урон и HP обычной модели. */
