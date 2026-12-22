@@ -9,7 +9,7 @@
   var HERO_HP = 100;
   var LONG_PRESS_MS = 480;
 
-  /* Цифры: сила / стойкость / зарядка. Прочерк в описании сюда не переносится. */
+  /* Цифры: сила / стойкость / зарядка. Где в PDF прочерк, взята таблица HD уровня 5. У Apprentice заряд 1 из PDF. */
   var FACTIONS = {
     sylvan: {
       name: "Сильван",
@@ -26,7 +26,8 @@
         { id: "unicorn", name: "Единорог", power: 26, tough: 6, charge: 2, ability: "unicorn" }
       ],
       champs: [
-        { id: "treant", name: "Энт", power: 95, tough: 29, charge: 5, ability: "treant" }
+        { id: "treant", name: "Энт", power: 95, tough: 29, charge: 5, ability: "treant" },
+        { id: "dragon", name: "Дракон", power: 90, tough: 21, charge: 4, ability: "dragon" }
       ]
     },
     haven: {
@@ -37,8 +38,15 @@
         { id: "spear", name: "Копейщик", power: 9, tough: 2, charge: 3, ability: "spear" },
         { id: "archer", name: "Лучник", power: 8, tough: 3, charge: 2 }
       ],
-      elites: [],
-      champs: []
+      elites: [
+        { id: "knight", name: "Рыцарь", power: 32, tough: 6, charge: 4, ability: "knight" },
+        { id: "priest", name: "Жрица", power: 22, tough: 4, charge: 4, ability: "priest" }
+      ],
+      champs: [
+        { id: "angel", name: "Ангел", power: 115, tough: 23, charge: 6, ability: "angel" },
+        { id: "griffin", name: "Грифон", power: 100, tough: 21, charge: 5, ability: "griffin" },
+        { id: "master", name: "Мастер", power: 105, tough: 27, charge: 6, ability: "master" }
+      ]
     },
     inferno: {
       name: "Инферно",
@@ -49,9 +57,14 @@
         { id: "hound", name: "Гончая", power: 9, tough: 3, charge: 2 }
       ],
       elites: [
+        { id: "succubus", name: "Суккуб", power: 37, tough: 7, charge: 4, ability: "succubus" },
+        { id: "nightmare", name: "Кошмар", power: 35, tough: 7, charge: 4, ability: "nightmare" },
         { id: "sorcerer", name: "Чародей", power: 29, tough: 7, charge: 3, ability: "sorcerer" }
       ],
-      champs: []
+      champs: [
+        { id: "abyssal", name: "Владыка", power: 105, tough: 20, charge: 5, ability: "abyssal" },
+        { id: "pit", name: "Дьявол", power: 115, tough: 22, charge: 5, ability: "pit" }
+      ]
     },
     necro: {
       name: "Некрополис",
@@ -59,7 +72,8 @@
       bones: true,
       cores: [
         { id: "skeleton", name: "Скелет", power: 9, tough: 3, charge: 2 },
-        { id: "zombie", name: "Зомби", power: 8, tough: 2, charge: 2 }
+        { id: "zombie", name: "Зомби", power: 8, tough: 2, charge: 2 },
+        { id: "ebon", name: "Страж", power: 10, tough: 3, charge: 3 }
       ],
       elites: [
         { id: "vampire", name: "Вампир", power: 25, tough: 5, charge: 4, ability: "vampire" },
@@ -67,7 +81,8 @@
       ],
       champs: [
         { id: "bone", name: "Костяной", power: 110, tough: 20, charge: 5, ability: "bone" },
-        { id: "wraith", name: "Призрак смерти", power: 55, tough: 13, charge: 5, ability: "wraith" }
+        { id: "death", name: "Рыцарь смерти", power: 105, tough: 24, charge: 6, ability: "death" },
+        { id: "wraith", name: "Тень", power: 55, tough: 13, charge: 5, ability: "wraith" }
       ]
     },
     academy: {
@@ -75,12 +90,17 @@
       wallBase: 6,
       wallExtra: 5,
       cores: [
+        { id: "apprentice", name: "Ученик", power: 8, tough: 2, charge: 1 },
+        { id: "gremlin", name: "Гремлин", power: 18, tough: 2, charge: 2 },
         { id: "golem", name: "Голем", power: 10, tough: 3, charge: 3 }
       ],
       elites: [
-        { id: "mage", name: "Маг", power: 30, tough: 6, charge: 4, ability: "mage" }
+        { id: "mage", name: "Маг", power: 30, tough: 6, charge: 4, ability: "mage" },
+        { id: "djinn", name: "Джинн", power: 27, tough: 6, charge: 3, ability: "djinn" }
       ],
       champs: [
+        { id: "rakshasa", name: "Ракшас", power: 95, tough: 21, charge: 5, ability: "rakshasa" },
+        { id: "titan", name: "Титан", power: 110, tough: 22, charge: 6, ability: "titan" },
         { id: "phoenix", name: "Феникс", power: 115, tough: 25, charge: 5, ability: "phoenix" }
       ]
     }
@@ -171,7 +191,7 @@
     return {
       id: nextId++,
       kind: kind,
-      color: color,
+      color: color % faction.cores.length,
       unitId: spec.id,
       name: spec.name,
       ability: spec.ability || "",
@@ -721,6 +741,7 @@
         timer: found[i].charge,
         basePower: found[i].power,
         power: found[i].power,
+        maxPower: found[i].power,
         fused: !!found[i].fused
       });
     }
@@ -784,40 +805,38 @@
     var free = [];
     var i;
     var count;
-    if (faction.champs.length) {
-      unit = makeUnit(side, "champ", 0);
-      unit.r = sideName === "player" ? 2 : 2;
-      unit.c = 3;
-      side.units.push(unit);
-    }
-    if (faction.elites.length) {
-      unit = makeUnit(side, "elite", 0);
-      unit.r = sideName === "player" ? 2 : 2;
-      unit.c = 0;
-      side.units.push(unit);
-    }
-    rebuildGrid(side);
-    for (r = 0; r < ROWS; r++) {
-      for (c = 0; c < COLS; c++) {
-        if (!side.grid[r][c]) {
-          free.push({ r: r, c: c });
-        }
-      }
-    }
-    for (i = free.length - 1; i > 0; i--) {
-      r = Math.floor(Math.random() * (i + 1));
-      c = free[i];
-      free[i] = free[r];
-      free[r] = c;
-    }
-    /* Стартовое число отрядов в файле не задано: поле расставляется с пустыми клетками для хода. */
-    count = Math.min(free.length - 8, 16 + Math.floor(Math.random() * 8));
-    for (i = 0; i < count; i++) {
-      unit = makeUnit(side, "core", Math.floor(Math.random() * faction.cores.length));
-      unit.r = free[i].r;
-      unit.c = free[i].c;
+    /* Чемпионы и элита занимают тыл, базовые отряды стоят на остальных клетках. Две клетки тыла свободны для хода. */
+    c = 0;
+    for (i = 0; i < faction.champs.length; i++) {
+      unit = makeUnit(side, "champ", i);
+      unit.r = 2;
+      unit.c = c;
       side.units.push(unit);
       writeUnit(side, unit);
+      c += 2;
+    }
+    for (i = 0; i < faction.elites.length; i++) {
+      unit = makeUnit(side, "elite", i);
+      unit.r = 2;
+      unit.c = c;
+      side.units.push(unit);
+      writeUnit(side, unit);
+      c += 1;
+    }
+    for (r = 0; r < ROWS; r++) {
+      for (c = 0; c < COLS; c++) {
+        if (side.grid[r][c]) {
+          continue;
+        }
+        if (r === backRow(sideName) && c >= COLS - 2) {
+          continue;
+        }
+        unit = makeUnit(side, "core", (r + c) % faction.cores.length);
+        unit.r = r;
+        unit.c = c;
+        side.units.push(unit);
+        writeUnit(side, unit);
+      }
     }
     resolveBoard(side, sideName);
     return side;
@@ -849,7 +868,7 @@
     for (c = 0; c < COLS; c++) {
       charge = chargeAtCol(side, c);
       if (charge) {
-        html += '<div class="timer on' + (charge.timer <= 0 ? " zero" : "") + '"><span>' + charge.timer + "</span><span>" + charge.power + "</span></div>";
+        html += '<div class="timer on' + (charge.timer <= 0 ? " zero" : "") + (charge.frozen > 0 ? " frozen" : "") + '"><span>' + (charge.frozen > 0 ? "з" + charge.frozen : charge.timer) + "</span><span>" + charge.power + "</span></div>";
       } else {
         html += '<div class="timer"></div>';
       }
@@ -1112,6 +1131,19 @@
     var hits = [];
     var cover;
     var wall;
+    var doubled = false;
+    var guardLeft;
+    var absorbed;
+    if (charge.ability === "griffin") {
+      defender.charges.forEach(function (item) {
+        if (item.cols.indexOf(col) !== -1 && item.power > charge.power) {
+          doubled = true;
+        }
+      });
+      if (doubled) {
+        power *= 2;
+      }
+    }
     if (charge.ability === "wraith") {
       units = columnUnits(defender, col);
       units.forEach(function (item) {
@@ -1168,6 +1200,9 @@
           if (item.ability === "ghost") {
             return;
           }
+          if (item.revivePower == null) {
+            item.revivePower = item.power;
+          }
           hits.push({ charge: item, damage: power });
           if (charge.ability === "sorcerer") {
             item.broken = true;
@@ -1175,12 +1210,25 @@
           if (charge.ability === "druid") {
             item.timer += 2;
           }
-          if (power >= item.power) {
-            power -= item.power;
-            item.power = 0;
-          } else {
-            item.power -= power;
-            power = 0;
+          if (charge.ability === "djinn") {
+            item.frozen = 3;
+          }
+          if (item.ability === "knight") {
+            guardLeft = Math.floor((item.maxPower || item.power) * 0.5) - (item.guardUsed || 0);
+            if (guardLeft > 0) {
+              absorbed = Math.min(power, guardLeft);
+              item.guardUsed = (item.guardUsed || 0) + absorbed;
+              power -= absorbed;
+            }
+          }
+          if (power > 0) {
+            if (power >= item.power) {
+              power -= item.power;
+              item.power = 0;
+            } else {
+              item.power -= power;
+              power = 0;
+            }
           }
           item.basePower = item.power;
         });
@@ -1204,6 +1252,9 @@
         unit.hp -= power;
         power = 0;
       }
+    }
+    if (charge.ability === "griffin" && !doubled && power > 0) {
+      power *= 2;
     }
     hero = power;
     return { hero: hero, hits: hits, power: power };
@@ -1264,6 +1315,9 @@
       }
       return false;
     });
+    var phoenixUp = defender.charges.some(function (item) {
+      return item.ability === "phoenix" && item.power > 0 && item.timer > 0;
+    });
     defender.charges = defender.charges.filter(function (item) {
       if (item.broken) {
         return false;
@@ -1271,9 +1325,21 @@
       if (item.power > 0) {
         return true;
       }
+      if (phoenixUp && item.ability !== "phoenix" && !item.revived) {
+        item.power = item.revivePower || item.basePower;
+        item.basePower = item.power;
+        item.revived = true;
+        return true;
+      }
       returnUnits(defender, item.unitIds);
       return false;
     });
+    if (charge.ability === "treant" && total > 0) {
+      defender.roots = true;
+    }
+    if (charge.ability === "dragon") {
+      defender.acid = 1;
+    }
     defender.walls = defender.walls.filter(function (wall) { return wall.hp > 0; });
     returnUnits(attacker, charge.unitIds);
     attacker.charges = attacker.charges.filter(function (item) { return item !== charge; });
@@ -1290,11 +1356,22 @@
     var firing;
     var i;
     attacker.charges.forEach(function (charge) {
+      if (charge.frozen > 0) {
+        charge.frozen -= 1;
+        return;
+      }
       charge.timer -= 1;
     });
     render();
     await wait(220);
-    firing = attacker.charges.filter(function (charge) { return charge.timer <= 0; }).slice();
+    firing = attacker.charges.filter(function (charge) { return charge.timer <= 0 && !(charge.frozen > 0); }).slice();
+    if (firing.some(function (charge) { return charge.ability === "nightmare"; })) {
+      attacker.charges.forEach(function (charge) {
+        if (charge.ability === "nightmare" && firing.indexOf(charge) === -1 && !(charge.frozen > 0)) {
+          firing.push(charge);
+        }
+      });
+    }
     if (defender.portal) {
       defender.portal = false;
       firing = defender.charges.filter(function (charge) { return charge.timer <= 0; }).slice();
@@ -1535,6 +1612,9 @@
     selected = null;
     state.turn = sideName;
     restoreSylvan(sideName === "player" ? state.player : state.enemy);
+    if ((sideName === "player" ? state.player : state.enemy).acid > 0) {
+      (sideName === "player" ? state.player : state.enemy).acid -= 1;
+    }
     await resolveSideVolley(sideName);
     if (battleOver()) {
       finishBattle();
