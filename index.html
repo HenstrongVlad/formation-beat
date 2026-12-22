@@ -21,20 +21,20 @@
           <span id="swaps-left">3</span>
         </div>
         <div class="swaps" aria-live="polite">
-          <span class="swaps-label">Призыв</span>
-          <span id="summon-left">0</span>
+          <span class="swaps-label">Сундук</span>
+          <span id="chest-left">0</span>
         </div>
       </div>
     </header>
 
-    <p id="roster" class="roster">Красный страж · зелёный лучник · синий маг. На кубике сверху урон, снизу HP.</p>
+    <p id="roster" class="roster">В ролике есть дракон, ангел, феникс, рыцарь смерти, колдун и джинн. Полный состав и числа фигур в отчёте не даны.</p>
 
     <section class="side enemy-side" aria-label="Враг">
       <div class="side-head">
         <span class="side-title">Враг</span>
         <div class="hp">
           <div class="hp-bar"><div id="enemy-hp-fill" class="hp-fill enemy"></div></div>
-          <span id="enemy-hp-text">48</span>
+          <span id="enemy-hp-text">55</span>
         </div>
       </div>
       <div class="board-wrap">
@@ -57,18 +57,33 @@
         <span class="side-title">Свои</span>
         <div class="hp">
           <div class="hp-bar"><div id="player-hp-fill" class="hp-fill player"></div></div>
-          <span id="player-hp-text">48</span>
+          <span id="player-hp-text">100</span>
         </div>
       </div>
     </section>
 
+    <div id="spell-bar" class="spell-bar">
+      <button type="button" data-spell="holy">Holy Charge</button>
+      <button type="button" data-spell="shield">Edric's Shield</button>
+      <button type="button" data-spell="palm">Palm Blast</button>
+      <button type="button" data-spell="brimstone">Fiery Brimstone</button>
+      <button type="button" data-spell="portal">Demon Portal</button>
+      <button type="button" data-spell="arrows">Arrow Storm</button>
+    </div>
+    <div id="artifact-bar" class="spell-bar">
+      <button type="button" data-artifact="horn">Burning Horn</button>
+      <button type="button" data-artifact="tail">Pit Master's Tail</button>
+      <button type="button" data-artifact="armor">Volcano Armor</button>
+      <button type="button" data-artifact="flail">Crippling Flail</button>
+      <button type="button" data-artifact="crown">King's Crown</button>
+    </div>
+
     <div class="turn-actions">
       <button id="delete-btn" type="button" hidden>Удалить</button>
-      <button id="summon-btn" type="button">Призыв</button>
       <button id="end-turn-btn" type="button">Закончить ход</button>
     </div>
 
-    <p id="hint" class="hint">Хвост колонны — на другую колонну или пустую клетку. Среднюю фигуру: удержите или «Удалить». Призыв ставит модель со счётчика.</p>
+    <p id="hint" class="hint">Фигуру можно перенести в другую колонну. Среднюю фигуру: удержите или «Удалить». Сундук копит число, выход фигур в ролике не показан.</p>
 
     <div id="end-overlay" class="end-overlay hidden" role="dialog" aria-modal="true">
       <div class="end-card">

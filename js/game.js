@@ -4,12 +4,13 @@
   "use strict";
 
   var COLS = 8;
-  var ROWS = 10;
+  var ROWS = 7;
   var COLORS = 3;
   var STEPS_PER_TURN = 3;
-  var MAX_HP = 48;
+  /* В отчёте есть текущие HP 100 и 55. Стартовая пара героев там не названа. */
+  var PLAYER_HP = 100;
+  var ENEMY_HP = 55;
   var LONG_PRESS_MS = 480;
-  var FUSION = 1.5;
 
   /* Цвет — отдельный персонаж: урон и HP обычной модели. */
   var CORE = [
@@ -50,8 +51,9 @@
   var endTextEl = document.getElementById("end-text");
   var restartBtn = document.getElementById("restart-btn");
   var deleteBtn = document.getElementById("delete-btn");
-  var summonBtn = document.getElementById("summon-btn");
-  var summonLeftEl = document.getElementById("summon-left");
+  var chestLeftEl = document.getElementById("chest-left");
+  var spellBar = document.getElementById("spell-bar");
+  var artifactBar = document.getElementById("artifact-bar");
   var endTurnBtn = document.getElementById("end-turn-btn");
 
   var state = null;
@@ -61,7 +63,7 @@
   var pressDelete = false;
   var nextId = 1;
   var HINT_PLAYER =
-    "Хвост колонны — на другую колонну или пустую клетку. Среднюю фигуру: удержите или «Удалить». Призыв ставит модель со счётчика.";
+    "Фигуру можно перенести в другую колонну. Среднюю фигуру: удержите или «Удалить». Выход из сундука в ролике не показан.";
 
   function statsOf(kind, color) {
     var base = CORE[color];
@@ -188,7 +190,7 @@
     var wall;
     for (i = 0; i < side.walls.length; i++) {
       wall = side.walls[i];
-      if (wall.row === r && wall.col === c && wall.hp > 0) {
+      if (wall.row === r && wall.col === c) {
         return wall;
       }
     }
@@ -287,17 +289,14 @@
     for (i = 0; i < side.walls.length; i++) {
       wall = side.walls[i];
       prev = wallCell({ walls: next }, wall.row, wall.col);
-      if (prev) {
-        prev.hp += wall.hp;
-        prev.maxHp += wall.maxHp;
-      } else {
+      if (!prev) {
         next.push(wall);
       }
     }
     side.walls = next;
   }
 
-  /* Горизонтальный ряд уходит во фронт. Каждая модель становится отдельной клеткой стены со своим HP. */
+  /* Горизонтальный ряд уходит во фронт. Сегмент стены без постоянного HP. */
   function raiseWalls(side, sideName) {
     var formed = 0;
     var guard = 0;
@@ -324,9 +323,7 @@
             side.walls.push({
               row: row,
               col: run.cols[c],
-              color: run.color,
-              hp: unit.hp,
-              maxHp: unit.hp
+              color: run.color
             });
           }
         }
@@ -398,6 +395,7 @@
             cols: cols,
             unitIds: ids,
             rows: champRows(side, unit, sideName),
+            role: unit.role || "",
             charge: statsOf("champ", unit.color).charge
           });
         }
@@ -509,10 +507,6 @@
         dmg += unit.dmg;
       }
     }
-    if (charge.fused) {
-      hp = Math.round(hp * FUSION);
-      dmg = Math.round(dmg * FUSION);
-    }
     return { hp: hp, dmg: dmg };
   }
 
@@ -525,6 +519,8 @@
   }
 
   function fuseCharges(list) {
+    /* В ролике два строя не сливаются в ряд и не получают ×1.5. */
+    return list;
     var changed = true;
     var i;
     var j;
@@ -591,12 +587,16 @@
         }
       }
       power = formationPower(side, found[i]);
+      if (side.holy) {
+        power.dmg = Math.round(power.dmg * 1.3);
+      }
       if (kept) {
         kept.rows = found[i].rows;
         kept.unitIds = found[i].unitIds;
         kept.fused = !!found[i].fused;
         kept.dmg = power.dmg;
         kept.hp = power.hp;
+        kept.role = found[i].role || kept.role || "";
         next.push(kept);
       } else {
         unit = null;
@@ -615,6 +615,7 @@
           unitIds: found[i].unitIds,
           rows: found[i].rows,
           fused: !!found[i].fused,
+          role: found[i].role || "",
           timer: unit && unit.timer ? unit.timer : found[i].charge,
           dmg: power.dmg,
           hp: power.hp
@@ -701,60 +702,14 @@
     settle(side, sideName);
     raiseWalls(side, sideName);
     syncCharges(side, sideName);
-    if (collapseFusions(side, sideName)) {
-      settle(side, sideName);
-      raiseWalls(side, sideName);
-      syncCharges(side, sideName);
-    }
   }
 
-  function freeCells(side) {
-    var cells = [];
-    var r;
-    var c;
-    for (r = 0; r < ROWS; r++) {
-      for (c = 0; c < COLS; c++) {
-        if (!side.grid[r][c] && !wallAt(side, r, c)) {
-          cells.push({ r: r, c: c });
-        }
-      }
-    }
-    return cells;
-  }
-
-  /* Призыв ставит одну модель со счётчика на свободную клетку тыла, иначе на любую свободную. */
-  function placeSummoned(side, sideName) {
-    var cells = freeCells(side);
-    var back = [];
-    var i;
-    var spot;
-    var unit;
-    if (!cells.length) {
-      return false;
-    }
-    for (i = 0; i < cells.length; i++) {
-      if (cells[i].r === backRow(sideName)) {
-        back.push(cells[i]);
-      }
-    }
-    spot = (back.length ? back : cells)[Math.floor(Math.random() * (back.length ? back.length : cells.length))];
-    unit = makeUnit("core", randColor());
-    unit.r = spot.r;
-    unit.c = spot.c;
-    side.units.push(unit);
-    writeUnit(side, unit);
-    resolveBoard(side, sideName);
-    return true;
-  }
-
-  function addTurnIncome(sideName) {
-    var add = 3 + Math.floor(Math.random() * 3);
+  function addChest(sideName, amount) {
     if (sideName === "player") {
-      state.playerSummon += add;
+      state.playerChest += amount;
     } else {
-      state.enemySummon += add;
+      state.enemyChest += amount;
     }
-    return add;
   }
 
   function formationKeys(side, sideName) {
@@ -851,7 +806,7 @@
   }
 
   function makeSide(sideName) {
-    var side = { grid: emptyGrid(), units: [], walls: [], charges: [], hp: MAX_HP };
+    var side = { grid: emptyGrid(), units: [], walls: [], charges: [], hp: sideName === "player" ? PLAYER_HP : ENEMY_HP, maxHp: sideName === "player" ? PLAYER_HP : ENEMY_HP };
     var r;
     var c;
     var i;
@@ -861,11 +816,12 @@
     var champ = makeUnit("champ", randColor());
     var eliteA = makeUnit("elite", randColor());
     var eliteB = makeUnit("elite", randColor());
-    champ.r = sideName === "player" ? 6 : 2;
+    champ.r = sideName === "player" ? 1 : 2;
     champ.c = 3;
-    eliteA.r = sideName === "player" ? 7 : 1;
+    champ.role = "dragon";
+    eliteA.r = 3;
     eliteA.c = 0;
-    eliteB.r = sideName === "player" ? 7 : 1;
+    eliteB.r = 3;
     eliteB.c = 7;
     side.units.push(champ, eliteA, eliteB);
     rebuildGrid(side);
@@ -902,8 +858,8 @@
   function renderHp() {
     enemyHpText.textContent = String(state.enemy.hp);
     playerHpText.textContent = String(state.player.hp);
-    enemyHpFill.style.width = (state.enemy.hp / MAX_HP) * 100 + "%";
-    playerHpFill.style.width = (state.player.hp / MAX_HP) * 100 + "%";
+    enemyHpFill.style.width = (state.enemy.hp / state.enemy.maxHp) * 100 + "%";
+    playerHpFill.style.width = (state.player.hp / state.player.maxHp) * 100 + "%";
   }
 
   function chargeAtCol(side, col) {
@@ -923,7 +879,7 @@
     for (c = 0; c < COLS; c++) {
       charge = chargeAtCol(side, c);
       if (charge) {
-        html += '<div class="timer on' + (charge.timer <= 0 ? " zero" : "") + '">' + charge.timer + "</div>";
+        html += '<div class="timer on' + (charge.timer <= 0 ? " zero" : "") + '"><span>' + charge.timer + "</span><span>" + charge.dmg + "</span></div>";
       } else {
         html += '<div class="timer"></div>';
       }
@@ -965,7 +921,7 @@
       if (width < 40 || height < 40) {
         continue;
       }
-      fit = Math.floor(Math.min((width - 7 * gap) / 8, (height - 9 * gap) / 10));
+      fit = Math.floor(Math.min((width - 7 * gap) / 8, (height - 6 * gap) / 7));
       if (fit < cell) {
         cell = fit;
       }
@@ -1082,6 +1038,7 @@
         size.w +
         '">' +
         statsHtml(unit.dmg, unit.hp) +
+        (unit.hit ? '<span class="hit-num">' + unit.hit + "</span>" : "") +
         "</div>";
     }
     for (r = 0; r < side.walls.length; r++) {
@@ -1089,14 +1046,13 @@
       pieces +=
         '<div class="piece wall" data-wall="' +
         r +
-        '" title="HP ' +
-        wall.hp +
-        '" style="grid-row:' +
+        '" title="сегмент стены"' +
+        ' style="grid-row:' +
         (wall.row + 1) +
         ";grid-column:" +
         (wall.col + 1) +
         '">' +
-        wall.hp +
+        (wall.hit ? wall.hit : "") +
         "</div>";
     }
     el.innerHTML = '<div class="cells">' + cells + '</div><div class="pieces">' + pieces + "</div>";
@@ -1114,11 +1070,74 @@
     return isMiddleUnit("player", state.player, unit);
   }
 
+  function renderSpellButtons(playerTurn) {
+    var buttons = spellBar.querySelectorAll("button");
+    var arts = artifactBar.querySelectorAll("button");
+    var i;
+    var name;
+    for (i = 0; i < buttons.length; i++) {
+      buttons[i].disabled = !playerTurn;
+    }
+    for (i = 0; i < arts.length; i++) {
+      name = arts[i].getAttribute("data-artifact");
+      arts[i].disabled = !playerTurn;
+      arts[i].classList.toggle("on", !!(state && state.player && state.player[name]));
+    }
+  }
+
+  function castSpell(name) {
+    var i;
+    if (!state || state.turn !== "player" || busy || battleOver()) {
+      return;
+    }
+    if (name === "holy") {
+      state.player.holy = true;
+      syncCharges(state.player, "player");
+      setBanner("Holy Charge: сила заряжающихся строев +30%", "combo");
+    } else if (name === "shield") {
+      state.player.shield = true;
+      setBanner("Edric's Shield стоит", "");
+    } else if (name === "portal") {
+      state.player.portal = true;
+      setBanner("Demon Portal отражает атаки", "");
+    } else if (name === "brimstone") {
+      state.enemy.walls = state.enemy.walls.concat(state.player.walls.map(function (wall) {
+        return { row: frontRow("enemy"), col: wall.col, color: wall.color, fire: true };
+      }));
+      state.player.walls = [];
+      setBanner("Fiery Brimstone: стены ушли огнём. Урон огня в отчёте не назван", "");
+    } else if (name === "palm") {
+      setBanner("Palm Blast бьёт двумя ударами. Сила удара в отчёте не названа", "");
+    } else if (name === "arrows") {
+      setBanner("Arrow Storm бьёт поле врага. Сила в отчёте не названа", "");
+    }
+    render();
+  }
+
+  function toggleArtifact(name) {
+    if (!state || state.turn !== "player" || busy || battleOver()) {
+      return;
+    }
+    state.player[name] = !state.player[name];
+    if (name === "horn") {
+      setBanner(state.player.horn ? "Burning Horn: сила атаки +25%" : "Burning Horn снят", "");
+    } else if (name === "crown") {
+      setBanner("King's Crown: подкрепление без хода. Выход из сундука в ролике не показан", "");
+    } else if (name === "tail") {
+      setBanner("Pit Master's Tail снижает заряд Pit Fiend. Величина в отчёте не названа", "");
+    } else if (name === "armor") {
+      setBanner("Volcano Armor жжёт прошедших через строи. Урон в отчёте не назван", "");
+    } else if (name === "flail") {
+      setBanner("Crippling Flail снижает стартовую силу врага. Величина в отчёте не названа", "");
+    }
+    render();
+  }
+
   function renderActions() {
     var playerTurn = state && state.turn === "player" && !busy && !battleOver();
     endTurnBtn.disabled = !playerTurn;
-    summonLeftEl.textContent = String(state.playerSummon);
-    summonBtn.disabled = !playerTurn || state.stepsLeft <= 0 || state.playerSummon <= 0;
+    chestLeftEl.textContent = String(state.playerChest);
+    renderSpellButtons(playerTurn);
     if (canDeleteSelected()) {
       deleteBtn.hidden = false;
       deleteBtn.disabled = state.stepsLeft <= 0;
@@ -1195,7 +1214,7 @@
   function wallCovering(side, col) {
     var i;
     for (i = 0; i < side.walls.length; i++) {
-      if (side.walls[i].col === col && side.walls[i].hp > 0) {
+      if (side.walls[i].col === col) {
         return side.walls[i];
       }
     }
@@ -1215,18 +1234,52 @@
     });
   }
 
-  function resolveVolley(attacker, defender) {
+  function unitsInColumn(side, sideName, col) {
+    var list = [];
+    var seen = {};
+    var r;
+    var unit;
+    for (r = 0; r < ROWS; r++) {
+      unit = side.grid[r][col];
+      if (unit && !seen[unit.id]) {
+        seen[unit.id] = true;
+        list.push(unit);
+      }
+    }
+    list.sort(function (a, b) {
+      return sideName === "player" ? a.r - b.r : b.r - a.r;
+    });
+    return list;
+  }
+
+  function strikeColumns(charge) {
+    var cols = [];
+    var c;
+    if (charge.role === "dragon") {
+      for (c = 0; c < COLS; c++) {
+        cols.push(c);
+      }
+      return cols;
+    }
+    return charge.cols.slice();
+  }
+
+  /* Удар идёт по стене и фигурам колонки. Остаток после поля бьёт героя. */
+  function resolveVolley(attacker, defender, defenderName) {
     var firing = firingCharges(attacker);
     var shots = [];
     var i;
     var charge;
     var wall;
     var damage;
-    var absorbed;
     var hero;
     var total = 0;
     var c;
     var hits;
+    var cols;
+    var columnUnits;
+    var u;
+    var left;
     var take;
     var blockedAny = false;
     if (!firing.length) {
@@ -1235,26 +1288,38 @@
     for (i = 0; i < firing.length; i++) {
       charge = firing[i];
       damage = charge.dmg;
-      absorbed = 0;
-      hero = damage;
+      if (attacker.horn) {
+        damage = Math.round(damage * 1.25);
+      }
+      hero = 0;
       hits = [];
-      for (c = 0; c < charge.cols.length; c++) {
-        wall = wallCovering(defender, charge.cols[c]);
-        if (wall && hero > 0) {
-          take = Math.min(wall.hp, hero);
-          hits.push({ wall: wall, absorbed: take });
-          absorbed += take;
-          hero -= take;
+      cols = strikeColumns(charge);
+      for (c = 0; c < cols.length; c++) {
+        left = damage;
+        wall = wallCovering(defender, cols[c]);
+        if (wall && left > 0) {
+          hits.push({ wall: wall, damage: left, units: [] });
           blockedAny = true;
+          continue;
         }
+        columnUnits = unitsInColumn(defender, defenderName, cols[c]);
+        hits.push({ wall: null, damage: damage, units: [], col: cols[c] });
+        for (u = 0; u < columnUnits.length && left > 0; u++) {
+          take = Math.min(columnUnits[u].hp, left);
+          hits[hits.length - 1].units.push({ id: columnUnits[u].id, damage: take });
+          left -= take;
+        }
+        hero += left;
+      }
+      if (defender.shield) {
+        hero = 0;
       }
       total += hero;
       shots.push({
         charge: charge,
-        cols: charge.cols.slice(),
+        cols: cols,
         damage: damage,
         hero: hero,
-        absorbed: absorbed,
         hits: hits
       });
     }
@@ -1266,29 +1331,45 @@
     var shot;
     var ids = {};
     var c;
+    var u;
+    var hit;
+    var unit;
+    var broken = {};
     defender.hp = Math.max(0, defender.hp - volley.total);
+    if (defender.shield) {
+      defender.shield = false;
+    }
     for (i = 0; i < volley.shots.length; i++) {
       shot = volley.shots[i];
       shot.charge.unitIds.forEach(function (id) {
         ids[id] = true;
       });
       for (c = 0; c < shot.hits.length; c++) {
-        shot.hits[c].wall.hp -= shot.hits[c].absorbed;
+        hit = shot.hits[c];
+        if (hit.wall) {
+          broken[hit.wall.col + ":" + hit.wall.row] = true;
+          hit.wall.hit = hit.damage;
+        }
+        for (u = 0; u < hit.units.length; u++) {
+          for (unit = 0; unit < defender.units.length; unit++) {
+            if (defender.units[unit].id === hit.units[u].id) {
+              defender.units[unit].hp -= hit.units[u].damage;
+              defender.units[unit].hit = hit.units[u].damage;
+            }
+          }
+        }
       }
     }
-    attacker.units = attacker.units.filter(function (unit) {
-      return !ids[unit.id];
+    defender.units = defender.units.filter(function (item) {
+      return item.hp > 0;
     });
     defender.walls = defender.walls.filter(function (wall) {
-      return wall.hp > 0;
+      return !broken[wall.col + ":" + wall.row];
+    });
+    attacker.units = attacker.units.filter(function (item) {
+      return !ids[item.id];
     });
     attacker.charges = [];
-    /* Убитые модели возвращаются на счётчик призыва вдвое меньшим числом. */
-    if (sideName === "player") {
-      state.playerSummon += Math.floor(Object.keys(ids).length / 2);
-    } else {
-      state.enemySummon += Math.floor(Object.keys(ids).length / 2);
-    }
     resolveBoard(attacker, sideName);
     resolveBoard(defender, sideName === "player" ? "enemy" : "player");
   }
@@ -1296,7 +1377,29 @@
   async function playVolley(volley, attackerEl, defenderEl, who) {
     var i;
     render();
-    setBanner(who + " идёт вперёд, урон " + volley.total, volley.blockedAny ? "block" : "");
+    volley.shots.forEach(function (shot) {
+      shot.hits.forEach(function (hit) {
+        var u;
+        var i;
+        if (hit.wall) {
+          hit.wall.hit = hit.damage;
+        }
+        for (u = 0; u < hit.units.length; u++) {
+          for (i = 0; i < state.player.units.length; i++) {
+            if (state.player.units[i].id === hit.units[u].id) {
+              state.player.units[i].hit = hit.units[u].damage;
+            }
+          }
+          for (i = 0; i < state.enemy.units.length; i++) {
+            if (state.enemy.units[i].id === hit.units[u].id) {
+              state.enemy.units[i].hit = hit.units[u].damage;
+            }
+          }
+        }
+      });
+    });
+    render();
+    setBanner(who + " бьёт поле, по герою " + volley.total, volley.blockedAny ? "block" : "");
     for (i = 0; i < volley.shots.length; i++) {
       markMarch(attackerEl, volley.shots[i].charge);
       markColumnHit(defenderEl, volley.shots[i].cols);
@@ -1317,7 +1420,17 @@
     tickCharges(attacker);
     render();
     await wait(220);
-    volley = resolveVolley(attacker, defender);
+    if (defender.portal) {
+      defender.portal = false;
+      volley = resolveVolley(defender, attacker, sideName);
+      if (volley) {
+        await playVolley(volley, defenderEl, attackerEl, "Demon Portal");
+        applyVolley(defender, attacker, sideName === "player" ? "enemy" : "player", volley);
+        render();
+      }
+      return;
+    }
+    volley = resolveVolley(attacker, defender, sideName === "player" ? "enemy" : "player");
     if (!volley) {
       return;
     }
@@ -1413,13 +1526,67 @@
       return item.id !== unit.id;
     });
     resolveBoard(side, sideName);
-    /* Удалённая фигура даёт одну случайную модель на счётчик призыва. */
-    state.playerSummon += 1;
+    /* На кадре удаление подняло число сундука с 2 до 3. */
+    addChest("player", 1);
     return newFormationCount(before, formationKeys(side, sideName));
   }
 
   function playerCanAct() {
     return state && state.turn === "player" && !busy && !battleOver() && state.stepsLeft > 0;
+  }
+
+  function columnSpot(side, sideName, unit, col, preferR) {
+    var r;
+    if (canPlace(side, unit, preferR, col, unit.id)) {
+      return preferR;
+    }
+    if (sideName === "player") {
+      for (r = ROWS - unitSize(unit).h; r >= 0; r--) {
+        if (canPlace(side, unit, r, col, unit.id)) {
+          return r;
+        }
+      }
+    } else {
+      for (r = 0; r <= ROWS - unitSize(unit).h; r++) {
+        if (canPlace(side, unit, r, col, unit.id)) {
+          return r;
+        }
+      }
+    }
+    return -1;
+  }
+
+  function tryMoveToColumn(r, c) {
+    var src = state.player.grid[selected.r][selected.c];
+    var spot;
+    var or;
+    var oc;
+    if (!src || lockedUnit(state.player, src)) {
+      hintEl.textContent = "Заряженный строй не переносится.";
+      return false;
+    }
+    if (c === src.c) {
+      hintEl.textContent = "Перенос идёт в другую колонну.";
+      return false;
+    }
+    or = src.r;
+    oc = src.c;
+    clearUnit(state.player, src);
+    spot = columnSpot(state.player, "player", src, c, r);
+    if (spot < 0) {
+      src.r = or;
+      src.c = oc;
+      writeUnit(state.player, src);
+      hintEl.textContent = "В этой колонне нет места.";
+      return false;
+    }
+    src.r = spot;
+    src.c = c;
+    writeUnit(state.player, src);
+    selected = null;
+    state.stepsLeft -= 1;
+    afterPlayerAction();
+    return true;
   }
 
   function tryMoveTail(col) {
@@ -1464,26 +1631,6 @@
     return true;
   }
 
-  function trySummon() {
-    if (!playerCanAct()) {
-      return false;
-    }
-    if (state.playerSummon <= 0) {
-      hintEl.textContent = "На счётчике призыва нет моделей.";
-      return false;
-    }
-    if (!placeSummoned(state.player, "player")) {
-      hintEl.textContent = "На поле нет свободной клетки для призыва.";
-      return false;
-    }
-    state.playerSummon -= 1;
-    state.stepsLeft -= 1;
-    selected = null;
-    afterPlayerAction();
-    setBanner("Призвана модель. Счётчик " + state.playerSummon, "");
-    return true;
-  }
-
   function tryDeleteAt(r, c) {
     var unit;
     var formed;
@@ -1518,6 +1665,35 @@
     return null;
   }
 
+  function moveEnemyToColumn(fromCol, toCol) {
+    var tail = tailCell(state.enemy, "enemy", fromCol);
+    var unit;
+    var spot;
+    var or;
+    var oc;
+    if (!tail) {
+      return false;
+    }
+    unit = tail.unit;
+    if (lockedUnit(state.enemy, unit) || fromCol === toCol) {
+      return false;
+    }
+    or = unit.r;
+    oc = unit.c;
+    clearUnit(state.enemy, unit);
+    spot = columnSpot(state.enemy, "enemy", unit, toCol, unit.r);
+    if (spot < 0) {
+      unit.r = or;
+      unit.c = oc;
+      writeUnit(state.enemy, unit);
+      return false;
+    }
+    unit.r = spot;
+    unit.c = toCol;
+    writeUnit(state.enemy, unit);
+    return true;
+  }
+
   async function enemyAct() {
     var i;
     var cols;
@@ -1536,20 +1712,11 @@
       if (cols.length < 2) {
         break;
       }
-      if (!swapCoreTails(state.enemy, "enemy", cols[0], cols[1])) {
+      if (!moveEnemyToColumn(cols[0], cols[1])) {
         break;
       }
       state.enemySteps -= 1;
       resolveBoard(state.enemy, "enemy");
-      render();
-      await wait(220);
-    }
-    while (state.enemySteps > 0 && state.enemySummon > 0) {
-      if (!placeSummoned(state.enemy, "enemy")) {
-        break;
-      }
-      state.enemySummon -= 1;
-      state.enemySteps -= 1;
       render();
       await wait(220);
     }
@@ -1571,7 +1738,6 @@
         finishBattle();
         return;
       }
-      addTurnIncome("enemy");
       await beginSideTurn("player");
       return;
     }
@@ -1587,7 +1753,6 @@
       return;
     }
     selected = null;
-    addTurnIncome("player");
     await beginSideTurn("enemy");
   }
 
@@ -1611,34 +1776,22 @@
       hintEl.textContent = "Шаги кончились. Подтвердите конец хода.";
       return;
     }
-    if (selected && selected.mode === "move" && !unit && !wallAt(state.player, pos.r, pos.c)) {
-      tryPlaceTail(pos.r, pos.c);
+    if (selected && selected.mode === "move" && selected.c !== pos.c) {
+      tryMoveToColumn(pos.r, pos.c);
       return;
     }
-    if (selected && selected.mode === "move" && unit && isTailUnit("player", state.player, unit)) {
-      if (selected.c === pos.c && selected.r === pos.r) {
-        selected = null;
-        render();
-        return;
-      }
-      tryMoveTail(pos.c);
+    if (selected && selected.r === pos.r && selected.c === pos.c) {
+      selected = null;
+      render();
       return;
     }
-    if (unit && isTailUnit("player", state.player, unit)) {
+    if (unit && !lockedUnit(state.player, unit)) {
       selected = { r: pos.r, c: pos.c, mode: "move" };
-      hintEl.textContent = "Хвост выбран. Нажмите хвост другой колонны или пустую клетку.";
+      hintEl.textContent = "Фигура выбрана. Нажмите другую колонну, чтобы перенести её.";
       render();
       return;
     }
-    if (unit && isMiddleUnit("player", state.player, unit)) {
-      selected = { r: pos.r, c: pos.c, mode: "delete" };
-      hintEl.textContent = "Средняя фигура выбрана. Удалите кнопкой, удержанием или правой кнопкой.";
-      render();
-      return;
-    }
-    hintEl.textContent = selected && selected.mode === "move"
-      ? "Поставьте хвост на пустую клетку или поменяйте с другим хвостом."
-      : "Переставлять можно только хвост колонны.";
+    hintEl.textContent = "Выберите фигуру и перенесите её в другую колонну.";
     selected = null;
     render();
   }
@@ -1697,17 +1850,15 @@
       enemy: makeSide("enemy"),
       stepsLeft: STEPS_PER_TURN,
       enemySteps: STEPS_PER_TURN,
-      playerSummon: 0,
-      enemySummon: 0,
+      playerChest: 0,
+      enemyChest: 0,
       turn: "player"
     };
     selected = null;
     busy = false;
     overlayEl.classList.add("hidden");
     setBanner("Соберите колонну из трёх", "");
-    if (state.player.charges.some(function (charge) { return charge.fused; })) {
-      setBanner("Строи слились: сила ×1.5", "");
-    } else if (state.player.charges.length) {
+    if (state.player.charges.length) {
       setBanner("Строй заряжен: число — ходы до удара", "");
     } else if (state.player.walls.length) {
       setBanner("Стена стоит во фронте", "");
@@ -1717,7 +1868,14 @@
   }
 
   function loadSide(sideName, spec) {
-    var side = { grid: emptyGrid(), units: [], walls: spec.walls || [], charges: [], hp: spec.hp || MAX_HP };
+    var side = {
+      grid: emptyGrid(),
+      units: [],
+      walls: spec.walls || [],
+      charges: [],
+      hp: spec.hp || (sideName === "player" ? PLAYER_HP : ENEMY_HP),
+      maxHp: spec.hp || (sideName === "player" ? PLAYER_HP : ENEMY_HP)
+    };
     var i;
     var unit;
     for (i = 0; i < spec.units.length; i++) {
@@ -1744,8 +1902,8 @@
       state.player = loadSide("player", playerSpec);
       state.enemy = loadSide("enemy", enemySpec);
       state.stepsLeft = STEPS_PER_TURN;
-      state.playerSummon = 0;
-      state.enemySummon = 0;
+      state.playerChest = 0;
+      state.enemyChest = 0;
       state.turn = "player";
       busy = false;
       selected = null;
@@ -1755,7 +1913,7 @@
       render();
     },
     stats: function () {
-      return { core: CORE, elite: ELITE_BONUS, champ: CHAMP_BONUS, cols: COLS, rows: ROWS, fusion: FUSION };
+      return { core: CORE, elite: ELITE_BONUS, champ: CHAMP_BONUS, cols: COLS, rows: ROWS, playerHp: PLAYER_HP, enemyHp: ENEMY_HP };
     }
   };
 
@@ -1769,11 +1927,20 @@
       tryDeleteAt(selected.r, selected.c);
     }
   });
-  summonBtn.addEventListener("click", function () {
-    trySummon();
-  });
   endTurnBtn.addEventListener("click", function () {
     confirmEndTurn();
+  });
+  spellBar.addEventListener("click", function (event) {
+    var btn = event.target.closest("button");
+    if (btn) {
+      castSpell(btn.getAttribute("data-spell"));
+    }
+  });
+  artifactBar.addEventListener("click", function (event) {
+    var btn = event.target.closest("button");
+    if (btn) {
+      toggleArtifact(btn.getAttribute("data-artifact"));
+    }
   });
   restartBtn.addEventListener("click", startBattle);
   window.addEventListener("resize", function () {
