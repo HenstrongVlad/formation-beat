@@ -16,6 +16,7 @@
         <div id="player-name" class="player-name">Гость</div>
       </div>
       <div class="meters">
+        <button id="tutorial-open-btn" type="button">Обучение</button>
         <div class="swaps" aria-live="polite">
           <span class="swaps-label">Шаги</span>
           <span id="swaps-left">3</span>
@@ -70,7 +71,26 @@
 
     <p id="hint" class="hint">Задний отряд колонки ставится в конец другой. Удаление отряда или стены стоит действие. Цепочка возвращает действие.</p>
 
-    <div id="faction-overlay" class="end-overlay" role="dialog" aria-modal="true">
+    <div id="tutorial-overlay" class="end-overlay" role="dialog" aria-modal="true" aria-labelledby="tutorial-title">
+      <div class="end-card tutorial-card">
+        <div id="tutorial-title" class="end-title">Обучение</div>
+        <ol class="tutorial-list">
+          <li>Сверху враг, снизу вы. Поле 8×6, у героев по 100 здоровья.</li>
+          <li>За ход 3 шага. «Закончить ход» передаёт ход врагу.</li>
+          <li>Двигать можно только задний отряд колонки на другую колонку, в том числе если там пусто. Отряд встанет в конец. Это тратит шаг.</li>
+          <li>Отряд из середины или клетку стены можно удалить. Шаг тратится и возвращается, если собирается строй.</li>
+          <li>Три и больше одинаковых базовых в колонке — вертикальный строй. Он заряжается и атакует.</li>
+          <li>Три и больше одинаковых базовых в ряду — стена. У каждой клетки свои жизни.</li>
+          <li>«Подкрепление» тратит шаг и ставит отряды из резерва на поле.</li>
+          <li>Резерв — счётчик сверху. Базовые отряды возвращаются туда после удаления или гибели. В начале боя резерв пуст.</li>
+          <li>На свободном отряде число — стойкость. На строе — сила.</li>
+          <li>Элита занимает две клетки в высоту и собирает строй с двумя базовыми того же цвета позади. Чемпион занимает 2×2 и собирает строй с квадратом 2×2 базовых того же цвета позади.</li>
+        </ol>
+        <button id="tutorial-btn" type="button">Играть</button>
+      </div>
+    </div>
+
+    <div id="faction-overlay" class="end-overlay hidden" role="dialog" aria-modal="true">
       <div class="end-card">
         <div class="end-title">Фракция</div>
         <div id="faction-list" class="faction-list"></div>

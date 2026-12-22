@@ -65,7 +65,18 @@ body {
 
 .meters {
   display: flex;
+  align-items: center;
   gap: 6px;
+}
+
+#tutorial-open-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 6px 8px;
+  background: #2a3148;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .swaps {
@@ -431,6 +442,11 @@ body {
   align-items: center;
   justify-content: center;
   padding: 20px;
+  z-index: 4;
+}
+
+#tutorial-overlay {
+  z-index: 6;
 }
 
 .end-overlay.hidden { display: none; }
@@ -484,7 +500,8 @@ body {
   line-height: 1;
 }
 
-#restart-btn {
+#restart-btn,
+#tutorial-btn {
   width: 100%;
   border: 0;
   border-radius: 12px;
@@ -493,6 +510,30 @@ body {
   color: #1a1408;
   font-size: 16px;
   font-weight: 700;
+}
+
+.tutorial-card {
+  width: min(100%, 360px);
+  max-height: min(92dvh, 640px);
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+}
+
+.tutorial-card .end-title {
+  text-align: center;
+}
+
+.tutorial-list {
+  margin: 0 0 12px 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+  overflow: auto;
+}
+
+.tutorial-list li + li {
+  margin-top: 4px;
 }
 
 @keyframes march-up {
