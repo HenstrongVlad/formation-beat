@@ -15,9 +15,15 @@
         <div class="brand">Строй</div>
         <div id="player-name" class="player-name">Гость</div>
       </div>
-      <div class="swaps" aria-live="polite">
-        <span class="swaps-label">Шаги</span>
-        <span id="swaps-left">3</span>
+      <div class="meters">
+        <div class="swaps" aria-live="polite">
+          <span class="swaps-label">Шаги</span>
+          <span id="swaps-left">3</span>
+        </div>
+        <div class="swaps" aria-live="polite">
+          <span class="swaps-label">Призыв</span>
+          <span id="summon-left">0</span>
+        </div>
       </div>
     </header>
 
@@ -58,10 +64,11 @@
 
     <div class="turn-actions">
       <button id="delete-btn" type="button" hidden>Удалить</button>
+      <button id="summon-btn" type="button">Призыв</button>
       <button id="end-turn-btn" type="button">Закончить ход</button>
     </div>
 
-    <p id="hint" class="hint">Хвост колонны — в другую колонну. Среднюю фигуру: удержите или «Удалить». Правая кнопка тоже удаляет.</p>
+    <p id="hint" class="hint">Хвост колонны — на другую колонну или пустую клетку. Среднюю фигуру: удержите или «Удалить». Призыв ставит модель со счётчика.</p>
 
     <div id="end-overlay" class="end-overlay hidden" role="dialog" aria-modal="true">
       <div class="end-card">

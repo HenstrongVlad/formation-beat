@@ -50,6 +50,8 @@
   var endTextEl = document.getElementById("end-text");
   var restartBtn = document.getElementById("restart-btn");
   var deleteBtn = document.getElementById("delete-btn");
+  var summonBtn = document.getElementById("summon-btn");
+  var summonLeftEl = document.getElementById("summon-left");
   var endTurnBtn = document.getElementById("end-turn-btn");
 
   var state = null;
@@ -59,7 +61,7 @@
   var pressDelete = false;
   var nextId = 1;
   var HINT_PLAYER =
-    "Хвост колонны — в другую колонну. Среднюю фигуру: удержите или «Удалить». Правая кнопка тоже удаляет.";
+    "Хвост колонны — на другую колонну или пустую клетку. Среднюю фигуру: удержите или «Удалить». Призыв ставит модель со счётчика.";
 
   function statsOf(kind, color) {
     var base = CORE[color];
@@ -229,21 +231,6 @@
           unit.r += step;
           moved = true;
         }
-        writeUnit(side, unit);
-      }
-    }
-  }
-
-  function fillBack(side, sideName) {
-    var c;
-    var r = backRow(sideName);
-    var unit;
-    for (c = 0; c < COLS; c++) {
-      if (!side.grid[r][c] && !wallAt(side, r, c)) {
-        unit = makeUnit("core", randColor());
-        unit.r = r;
-        unit.c = c;
-        side.units.push(unit);
         writeUnit(side, unit);
       }
     }
@@ -708,21 +695,66 @@
     return changed;
   }
 
-  function resolveBoard(side, sideName, fill) {
+  /* Во время хода фигуры сами на поле не появляются: только стягивание, стены и слияние. */
+  function resolveBoard(side, sideName) {
     rebuildGrid(side);
     settle(side, sideName);
     raiseWalls(side, sideName);
-    if (fill !== false) {
-      fillBack(side, sideName);
-      settle(side, sideName);
-      raiseWalls(side, sideName);
-    }
     syncCharges(side, sideName);
     if (collapseFusions(side, sideName)) {
       settle(side, sideName);
       raiseWalls(side, sideName);
       syncCharges(side, sideName);
     }
+  }
+
+  function freeCells(side) {
+    var cells = [];
+    var r;
+    var c;
+    for (r = 0; r < ROWS; r++) {
+      for (c = 0; c < COLS; c++) {
+        if (!side.grid[r][c] && !wallAt(side, r, c)) {
+          cells.push({ r: r, c: c });
+        }
+      }
+    }
+    return cells;
+  }
+
+  /* Призыв ставит одну модель со счётчика на свободную клетку тыла, иначе на любую свободную. */
+  function placeSummoned(side, sideName) {
+    var cells = freeCells(side);
+    var back = [];
+    var i;
+    var spot;
+    var unit;
+    if (!cells.length) {
+      return false;
+    }
+    for (i = 0; i < cells.length; i++) {
+      if (cells[i].r === backRow(sideName)) {
+        back.push(cells[i]);
+      }
+    }
+    spot = (back.length ? back : cells)[Math.floor(Math.random() * (back.length ? back.length : cells.length))];
+    unit = makeUnit("core", randColor());
+    unit.r = spot.r;
+    unit.c = spot.c;
+    side.units.push(unit);
+    writeUnit(side, unit);
+    resolveBoard(side, sideName);
+    return true;
+  }
+
+  function addTurnIncome(sideName) {
+    var add = 3 + Math.floor(Math.random() * 3);
+    if (sideName === "player") {
+      state.playerSummon += add;
+    } else {
+      state.enemySummon += add;
+    }
+    return add;
   }
 
   function formationKeys(side, sideName) {
@@ -858,7 +890,7 @@
       writeUnit(side, unit);
     }
     /* Совпавшая комбинация сразу собирается: стена падает во фронт, строй заряжается. */
-    resolveBoard(side, sideName, false);
+    resolveBoard(side, sideName);
     return side;
   }
 
@@ -1085,6 +1117,8 @@
   function renderActions() {
     var playerTurn = state && state.turn === "player" && !busy && !battleOver();
     endTurnBtn.disabled = !playerTurn;
+    summonLeftEl.textContent = String(state.playerSummon);
+    summonBtn.disabled = !playerTurn || state.stepsLeft <= 0 || state.playerSummon <= 0;
     if (canDeleteSelected()) {
       deleteBtn.hidden = false;
       deleteBtn.disabled = state.stepsLeft <= 0;
@@ -1249,6 +1283,12 @@
       return wall.hp > 0;
     });
     attacker.charges = [];
+    /* Убитые модели возвращаются на счётчик призыва вдвое меньшим числом. */
+    if (sideName === "player") {
+      state.playerSummon += Math.floor(Object.keys(ids).length / 2);
+    } else {
+      state.enemySummon += Math.floor(Object.keys(ids).length / 2);
+    }
     resolveBoard(attacker, sideName);
     resolveBoard(defender, sideName === "player" ? "enemy" : "player");
   }
@@ -1316,6 +1356,22 @@
     }
   }
 
+  function moveTailTo(side, unit, r, c) {
+    var or = unit.r;
+    var oc = unit.c;
+    clearUnit(side, unit);
+    unit.r = r;
+    unit.c = c;
+    if (!canPlace(side, unit, r, c, unit.id)) {
+      unit.r = or;
+      unit.c = oc;
+      writeUnit(side, unit);
+      return false;
+    }
+    writeUnit(side, unit);
+    return true;
+  }
+
   function swapCoreTails(side, sideName, colA, colB) {
     var a = tailCell(side, sideName, colA);
     var b = tailCell(side, sideName, colB);
@@ -1357,6 +1413,8 @@
       return item.id !== unit.id;
     });
     resolveBoard(side, sideName);
+    /* Удалённая фигура даёт одну случайную модель на счётчик призыва. */
+    state.playerSummon += 1;
     return newFormationCount(before, formationKeys(side, sideName));
   }
 
@@ -1383,6 +1441,46 @@
     selected = null;
     state.stepsLeft -= 1;
     afterPlayerAction();
+    return true;
+  }
+
+  function tryPlaceTail(r, c) {
+    var src = state.player.grid[selected.r][selected.c];
+    if (!src || !isTailUnit("player", state.player, src)) {
+      hintEl.textContent = "На пустую клетку ставится хвост колонны.";
+      return false;
+    }
+    if (state.player.grid[r][c] || wallAt(state.player, r, c)) {
+      hintEl.textContent = "Эта клетка занята.";
+      return false;
+    }
+    if (!moveTailTo(state.player, src, r, c)) {
+      hintEl.textContent = "Сюда модель поставить нельзя.";
+      return false;
+    }
+    selected = null;
+    state.stepsLeft -= 1;
+    afterPlayerAction();
+    return true;
+  }
+
+  function trySummon() {
+    if (!playerCanAct()) {
+      return false;
+    }
+    if (state.playerSummon <= 0) {
+      hintEl.textContent = "На счётчике призыва нет моделей.";
+      return false;
+    }
+    if (!placeSummoned(state.player, "player")) {
+      hintEl.textContent = "На поле нет свободной клетки для призыва.";
+      return false;
+    }
+    state.playerSummon -= 1;
+    state.stepsLeft -= 1;
+    selected = null;
+    afterPlayerAction();
+    setBanner("Призвана модель. Счётчик " + state.playerSummon, "");
     return true;
   }
 
@@ -1446,6 +1544,15 @@
       render();
       await wait(220);
     }
+    while (state.enemySteps > 0 && state.enemySummon > 0) {
+      if (!placeSummoned(state.enemy, "enemy")) {
+        break;
+      }
+      state.enemySummon -= 1;
+      state.enemySteps -= 1;
+      render();
+      await wait(220);
+    }
   }
 
   async function beginSideTurn(sideName) {
@@ -1464,6 +1571,7 @@
         finishBattle();
         return;
       }
+      addTurnIncome("enemy");
       await beginSideTurn("player");
       return;
     }
@@ -1479,6 +1587,7 @@
       return;
     }
     selected = null;
+    addTurnIncome("player");
     await beginSideTurn("enemy");
   }
 
@@ -1502,8 +1611,12 @@
       hintEl.textContent = "Шаги кончились. Подтвердите конец хода.";
       return;
     }
+    if (selected && selected.mode === "move" && !unit && !wallAt(state.player, pos.r, pos.c)) {
+      tryPlaceTail(pos.r, pos.c);
+      return;
+    }
     if (selected && selected.mode === "move" && unit && isTailUnit("player", state.player, unit)) {
-      if (selected.c === pos.c) {
+      if (selected.c === pos.c && selected.r === pos.r) {
         selected = null;
         render();
         return;
@@ -1513,7 +1626,7 @@
     }
     if (unit && isTailUnit("player", state.player, unit)) {
       selected = { r: pos.r, c: pos.c, mode: "move" };
-      hintEl.textContent = "Хвост выбран. Нажмите хвост другой колонны.";
+      hintEl.textContent = "Хвост выбран. Нажмите хвост другой колонны или пустую клетку.";
       render();
       return;
     }
@@ -1523,7 +1636,9 @@
       render();
       return;
     }
-    hintEl.textContent = "Переставлять можно только хвост колонны.";
+    hintEl.textContent = selected && selected.mode === "move"
+      ? "Поставьте хвост на пустую клетку или поменяйте с другим хвостом."
+      : "Переставлять можно только хвост колонны.";
     selected = null;
     render();
   }
@@ -1582,6 +1697,8 @@
       enemy: makeSide("enemy"),
       stepsLeft: STEPS_PER_TURN,
       enemySteps: STEPS_PER_TURN,
+      playerSummon: 0,
+      enemySummon: 0,
       turn: "player"
     };
     selected = null;
@@ -1612,7 +1729,7 @@
       }
       side.units.push(unit);
     }
-    resolveBoard(side, sideName, false);
+    resolveBoard(side, sideName);
     if (spec.charges) {
       side.charges = spec.charges;
     }
@@ -1627,6 +1744,8 @@
       state.player = loadSide("player", playerSpec);
       state.enemy = loadSide("enemy", enemySpec);
       state.stepsLeft = STEPS_PER_TURN;
+      state.playerSummon = 0;
+      state.enemySummon = 0;
       state.turn = "player";
       busy = false;
       selected = null;
@@ -1649,6 +1768,9 @@
     if (selected) {
       tryDeleteAt(selected.r, selected.c);
     }
+  });
+  summonBtn.addEventListener("click", function () {
+    trySummon();
   });
   endTurnBtn.addEventListener("click", function () {
     confirmEndTurn();

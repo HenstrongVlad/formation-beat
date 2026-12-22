@@ -63,6 +63,11 @@ body {
   line-height: 1.2;
 }
 
+.meters {
+  display: flex;
+  gap: 6px;
+}
+
 .swaps {
   min-width: 58px;
   padding: 4px 8px;
@@ -323,13 +328,19 @@ body {
   color: var(--text);
 }
 
+#summon-btn {
+  background: #2f6f62;
+  color: var(--text);
+}
+
 #end-turn-btn {
   background: var(--gold);
   color: #1a1408;
 }
 
 #end-turn-btn:disabled,
-#delete-btn:disabled {
+#delete-btn:disabled,
+#summon-btn:disabled {
   opacity: 0.45;
 }
 
