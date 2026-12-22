@@ -934,6 +934,32 @@
     return null;
   }
 
+  function unitPose(unit) {
+    if (state && state.attackPoseIds && state.attackPoseIds.indexOf(unit.id) !== -1) {
+      return "attack";
+    }
+    if (state && state.movePoseId === unit.id) {
+      return "move";
+    }
+    return "idle";
+  }
+
+  /* Кадры Сильвана с листа анимаций. У мечника Хейвена на листе читаются только ход и защита. */
+  function spriteHtml(side, unit, pose, defending) {
+    var src;
+    var strip;
+    if (side.faction === "sylvan") {
+      src = "assets/sylvan/" + unit.unitId + "-" + (pose === "attack" ? "attack" : defending ? "defend" : pose) + ".png";
+      return '<img class="sprite" alt="" src="' + src + '">';
+    }
+    if (side.faction === "haven" && unit.unitId === "sword" && pose !== "attack" && (pose === "move" || defending)) {
+      strip = "assets/anim/haven-core-" + (defending ? "defend" : "move") + ".png";
+      return '<span class="anim frames6" style="background-image:url(' + strip + ')"></span>';
+    }
+    src = "assets/rank/" + side.faction + "-" + (unit.kind === "core" ? "core" : unit.kind) + ".png";
+    return '<img class="sprite" alt="" src="' + src + '">';
+  }
+
   function renderBoard(el, side, sideName, interactive) {
     var cells = "";
     var pieces = "";
@@ -962,11 +988,11 @@
     for (r = 0; r < side.units.length; r++) {
       unit = side.units[r];
       size = unitSize(unit);
-      pieces += '<div class="piece c' + (unit.color % 3) + " " + unit.kind + (lockedUnit(side, unit) ? " charged" : "") + '" data-id="' + unit.id + '" style="grid-row:' + (unit.r + 1) + " / span " + size.h + ";grid-column:" + (unit.c + 1) + " / span " + size.w + '"><span class="uname">' + unit.name + "</span><span>" + (lockedUnit(side, unit) ? unit.power : unit.tough) + "</span>" + (unit.hit ? '<span class="hit-num">' + unit.hit + "</span>" : "") + "</div>";
+      pieces += '<div class="piece ' + unit.kind + (lockedUnit(side, unit) ? " charged" : "") + '" data-id="' + unit.id + '" style="grid-row:' + (unit.r + 1) + " / span " + size.h + ";grid-column:" + (unit.c + 1) + " / span " + size.w + '">' + spriteHtml(side, unit, unitPose(unit), lockedUnit(side, unit)) + '<span class="stat">' + (lockedUnit(side, unit) ? unit.power : unit.tough) + "</span>" + (unit.hit ? '<span class="hit-num">' + unit.hit + "</span>" : "") + "</div>";
     }
     for (r = 0; r < side.walls.length; r++) {
       wall = side.walls[r];
-      pieces += '<div class="piece wall" style="grid-row:' + (wall.row + 1) + ";grid-column:" + (wall.col + 1) + '">' + (wall.hit ? wall.hit : wall.hp) + "</div>";
+      pieces += '<div class="piece wall" style="grid-row:' + (wall.row + 1) + ";grid-column:" + (wall.col + 1) + '"><img class="sprite" alt="" src="assets/rank/' + side.faction + '-wall.png"><span class="stat">' + (wall.hit ? wall.hit : wall.hp) + "</span></div>";
     }
     el.innerHTML = '<div class="cells">' + cells + '</div><div class="pieces">' + pieces + "</div>";
   }
@@ -1337,9 +1363,13 @@
         continue;
       }
       setBanner((sideName === "player" ? "Ваш строй" : "Враг") + " бьёт колонку, сила " + firing[i].power, "");
-      applyStrike(attacker, defender, sideName, defenderName, firing[i]);
+      state.attackPoseIds = firing[i].unitIds.slice();
       render();
       await wait(280);
+      state.attackPoseIds = null;
+      applyStrike(attacker, defender, sideName, defenderName, firing[i]);
+      render();
+      await wait(180);
       if (battleOver()) {
         return;
       }
@@ -1408,7 +1438,9 @@
     writeUnit(state.player, unit);
     selected = null;
     state.stepsLeft -= 1;
+    state.movePoseId = unit.id;
     afterPlayerAction();
+    state.movePoseId = null;
     return true;
   }
 
@@ -1575,6 +1607,7 @@
       return false;
     }
     writeUnit(state.enemy, unit);
+    state.movePoseId = unit.id;
     resolveBoard(state.enemy, "enemy");
     return true;
   }
@@ -1674,6 +1707,7 @@
       }
       state.enemySteps -= 1;
       render();
+      state.movePoseId = null;
       await wait(180);
     }
   }
