@@ -138,6 +138,10 @@
   var reinforceBtn = document.getElementById("reinforce-btn");
   var endTurnBtn = document.getElementById("end-turn-btn");
   var rosterEl = document.getElementById("roster");
+  var tutorialOverlay = document.getElementById("tutorial-overlay");
+  var tutorialBtn = document.getElementById("tutorial-btn");
+  var tutorialOpenBtn = document.getElementById("tutorial-open-btn");
+  var tutorialPassed = false;
 
   var state = null;
   var selected = null;
@@ -1836,6 +1840,20 @@
     }, LONG_PRESS_MS);
   }
 
+  /* Обучение закрывает обычный старт: выбор фракции и бой. Повторное открытие партию не сбрасывает. */
+  function showTutorial(replay) {
+    tutorialBtn.textContent = replay ? "Понятно" : "Играть";
+    tutorialOverlay.classList.remove("hidden");
+  }
+
+  function hideTutorial() {
+    tutorialOverlay.classList.add("hidden");
+    if (!tutorialPassed) {
+      tutorialPassed = true;
+      showFactions();
+    }
+  }
+
   function showFactions() {
     var ids = Object.keys(FACTIONS);
     factionList.innerHTML = "";
@@ -1941,6 +1959,10 @@
   endTurnBtn.addEventListener("click", function () {
     confirmEndTurn();
   });
+  tutorialBtn.addEventListener("click", hideTutorial);
+  tutorialOpenBtn.addEventListener("click", function () {
+    showTutorial(true);
+  });
   restartBtn.addEventListener("click", function () {
     overlayEl.classList.add("hidden");
     showFactions();
@@ -1951,5 +1973,5 @@
     }
   });
 
-  showFactions();
+  showTutorial(false);
 })();
