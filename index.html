@@ -16,7 +16,7 @@
         <div id="player-name" class="player-name">Гость</div>
       </div>
       <div class="swaps" aria-live="polite">
-        <span class="swaps-label">Обмены</span>
+        <span class="swaps-label">Шаги</span>
         <span id="swaps-left">3</span>
       </div>
     </header>
@@ -36,7 +36,7 @@
     </section>
 
     <section class="beat-lane" aria-live="polite">
-      <div id="beat-banner" class="beat-banner">Соберите ряд из трёх</div>
+      <div id="beat-banner" class="beat-banner">Соберите колонну из трёх</div>
       <div id="strike-layer" class="strike-layer"></div>
     </section>
 
@@ -54,7 +54,12 @@
       </div>
     </section>
 
-    <p id="hint" class="hint">Тап по двум соседним своим юнитам меняет их местами. Три обмена — ход.</p>
+    <div class="turn-actions">
+      <button id="delete-btn" type="button" hidden>Удалить</button>
+      <button id="end-turn-btn" type="button">Закончить ход</button>
+    </div>
+
+    <p id="hint" class="hint">Хвост колонны — в другую колонну. Среднюю фигуру: удержите или «Удалить». Правая кнопка тоже удаляет.</p>
 
     <div id="end-overlay" class="end-overlay hidden" role="dialog" aria-modal="true">
       <div class="end-card">
