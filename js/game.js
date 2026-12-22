@@ -284,6 +284,62 @@
     return runs;
   }
 
+  function wallsOverlap(a, b) {
+    var i;
+    for (i = 0; i < a.cols.length; i++) {
+      if (b.cols.indexOf(a.cols[i]) !== -1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /* Стены одного фронта с общей клеткой становятся одной стеной с суммой HP. */
+  function mergeWalls(side) {
+    var merged = true;
+    var i;
+    var j;
+    var a;
+    var b;
+    var cols;
+    var seen;
+    var k;
+    while (merged) {
+      merged = false;
+      for (i = 0; i < side.walls.length; i++) {
+        for (j = i + 1; j < side.walls.length; j++) {
+          a = side.walls[i];
+          b = side.walls[j];
+          if (a.row !== b.row || !wallsOverlap(a, b)) {
+            continue;
+          }
+          seen = {};
+          cols = [];
+          for (k = 0; k < a.cols.length; k++) {
+            seen[a.cols[k]] = true;
+          }
+          for (k = 0; k < b.cols.length; k++) {
+            seen[b.cols[k]] = true;
+          }
+          for (k = 0; k < COLS; k++) {
+            if (seen[k]) {
+              cols.push(k);
+            }
+          }
+          a.cols = cols;
+          a.hp += b.hp;
+          a.maxHp += b.maxHp;
+          side.walls.splice(j, 1);
+          merged = true;
+          break;
+        }
+        if (merged) {
+          break;
+        }
+      }
+    }
+  }
+
   /* Горизонтальный ряд уходит во фронт и становится стеной с суммой HP моделей. */
   function raiseWalls(side, sideName) {
     var formed = 0;
@@ -327,6 +383,7 @@
       rebuildGrid(side);
       settle(side, sideName);
     }
+    mergeWalls(side);
     return formed;
   }
 
